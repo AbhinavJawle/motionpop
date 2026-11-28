@@ -116,7 +116,7 @@ function Node({
           y={cy + 14}
           textAnchor={dot ? 'start' : 'middle'}
           fill="#52525b"
-          fontSize={9.5}
+          fontSize={8.2}
           fontFamily={FONT_MONO}
         >
           {sub}
@@ -337,7 +337,7 @@ export function FrankensteinStackDiagram() {
         {/* TOP-LEFT GROUP: Desktop Chrome Browser */}
         <rect x={16} y={18} width={410} height={248} rx={14} fill="#f8faf9" stroke="#18181b" strokeWidth={1.6} />
         <text x={32} y={40} fill="#18181b" fontSize={12.5} fontWeight={700} fontFamily={FONT_SANS}>
-          Desktop Chrome 139+ · Local Edge Studio
+          Desktop Chrome 148+ · Local Edge Studio
         </text>
         <text x={32} y={54} fill="#047857" fontSize={9.5} fontWeight={600} fontFamily={FONT_MONO}>
           0 CREDITS · PRIVATE · WORKS OFFLINE
@@ -464,13 +464,13 @@ export function HybridRouterDiagram() {
   return (
     <DiagramFrame
       title="Diagram 02 · Hybrid AI Sequence (Frame Note & Pip Workflow)"
-      caption="packages/ai/src/router.ts · mint chip never silently charges cloud credits (D-035)"
+      caption="Firebase AI Logic router (packages/ai) · mint on-device chip never silently bills cloud credits"
     >
       <svg
         viewBox="0 0 990 578"
         className="h-auto w-full min-w-[740px]"
         role="img"
-        aria-label="UML sequence diagram of Motionpop hybrid AI execution from Creator through Editor/Pip, AI Router, Chrome Gemini Nano on-device branch with 0 credits and offline execution, and explicit Cloud Gemini escalation branch with atomic credit reservation and 2-round repair loop."
+        aria-label="UML sequence diagram of Motionpop hybrid AI execution from Creator through Editor/Pip, Firebase AI Logic Router, Chrome Gemini Nano on-device branch with 0 credits and offline execution, and explicit Cloud Gemini escalation branch with atomic credit reservation and 2-round repair loop."
       >
         <Markers id="seq1" />
 
@@ -482,9 +482,9 @@ export function HybridRouterDiagram() {
         {/* Top Actor Headers */}
         <Actor x={X[0]} y={16} label="Creator" sub="Browser UI" />
         <Actor x={X[1]} y={16} label="Editor / Pip" sub="useRoute + crop" />
-        <Actor x={X[2]} y={16} label="AI Router" sub="packages/ai" fill="#fef3c7" stroke="#ca8a04" />
+        <Actor x={X[2]} y={16} label="Firebase AI Logic" sub="firebase/ai router" fill="#fef3c7" stroke="#ca8a04" />
         <Actor x={X[3]} y={16} label="Gemini Nano" sub="Chrome · 0 cr" fill="#d1fae5" stroke="#059669" />
-        <Actor x={X[4]} y={16} label="Firebase Cloud" sub="Gemini 4 Neon" fill="#ede9fe" stroke="#7c3aed" />
+        <Actor x={X[4]} y={16} label="Cloud Gemini" sub="Gemini 4 Neon" fill="#ede9fe" stroke="#7c3aed" />
         <Actor x={X[5]} y={16} label="Sandbox & Ledger" sub="Zod + Credits" fill="#dbeafe" stroke="#2563eb" />
 
         {/* Step 1-2: Request & Crop */}
@@ -507,7 +507,7 @@ export function HybridRouterDiagram() {
         <SelfMsg x={X[3]} y={202} label="Constrained decode (~300ms)" markerId="seq1" />
         <Msg x1={X[3]} x2={X[2]} y={244} label='{ action: "edit" | "escalate" }' dashed markerId="seq1" />
         <Msg x1={X[2]} x2={X[5]} y={272} label="Zod + ReelSceneSchema check (0 credits)" markerId="seq1" />
-        <Msg x1={X[5]} x2={X[0]} y={300} label='Instant undoable patch (ranOn: "device")' dashed markerId="seq1" />
+        <Msg x1={X[5]} x2={X[0]} y={300} label='Instant undoable patch (inferenceSource: "on_device")' dashed markerId="seq1" />
 
         {/* ALT 2: Cloud Escalation */}
         <SeqBlock
@@ -516,7 +516,7 @@ export function HybridRouterDiagram() {
           w={752}
           h={184}
           kind="alt"
-          guard='Complex graphic -> user clicks "Try in the cloud" (D-035) or non-Nano browser'
+          guard='Complex graphic -> user clicks "Try in the cloud" (never silent) or non-Nano browser'
           tint="rgba(237, 233, 254, 0.28)"
           badgeFill="#ddd6fe"
         />
@@ -541,9 +541,9 @@ export function HybridRouterDiagram() {
         {/* Bottom Actor Footers */}
         <Actor x={X[0]} y={botY} label="Creator" sub="Browser UI" />
         <Actor x={X[1]} y={botY} label="Editor / Pip" sub="useRoute + crop" />
-        <Actor x={X[2]} y={botY} label="AI Router" sub="packages/ai" fill="#fef3c7" stroke="#ca8a04" />
+        <Actor x={X[2]} y={botY} label="Firebase AI Logic" sub="firebase/ai router" fill="#fef3c7" stroke="#ca8a04" />
         <Actor x={X[3]} y={botY} label="Gemini Nano" sub="Chrome · 0 cr" fill="#d1fae5" stroke="#059669" />
-        <Actor x={X[4]} y={botY} label="Firebase Cloud" sub="Gemini 4 Neon" fill="#ede9fe" stroke="#7c3aed" />
+        <Actor x={X[4]} y={botY} label="Cloud Gemini" sub="Gemini 4 Neon" fill="#ede9fe" stroke="#7c3aed" />
         <Actor x={X[5]} y={botY} label="Sandbox & Ledger" sub="Zod + Credits" fill="#dbeafe" stroke="#2563eb" />
       </svg>
     </DiagramFrame>
@@ -586,41 +586,41 @@ export function PipelineFlowDiagram() {
         <Msg x1={X[1]} x2={X[2]} y={142} label="Cleaned timings + vocal stress + 6 JPEG keyframes" markerId="seq2" />
 
         <SeqBlock
-          x={386}
+          x={372}
           y={156}
-          w={230}
+          w={264}
           h={84}
           kind="alt"
           guard="Dual Video Engines"
           tint="rgba(237, 233, 254, 0.25)"
           badgeFill="#ddd6fe"
         />
-        <text x={402} y={196} fill="#18181b" fontSize={10} fontWeight={600} fontFamily={FONT_MONO}>
+        <text x={386} y={196} fill="#18181b" fontSize={9.5} fontWeight={600} fontFamily={FONT_MONO}>
           • Talking-Head: reel.direct (21 tpl)
         </text>
-        <text x={402} y={212} fill="#047857" fontSize={10} fontWeight={600} fontFamily={FONT_MONO}>
+        <text x={386} y={212} fill="#047857" fontSize={9.5} fontWeight={600} fontFamily={FONT_MONO}>
           • Free/Offline: reel.draft (Nano)
         </text>
-        <text x={402} y={228} fill="#18181b" fontSize={10} fontWeight={600} fontFamily={FONT_MONO}>
+        <text x={386} y={228} fill="#18181b" fontSize={9.5} fontWeight={600} fontFamily={FONT_MONO}>
           • Voiceover/Film: 9 scenes + 11 looks
         </text>
 
         <Msg x1={X[2]} x2={X[3]} y={266} label="Typed Project JSON + media/music briefs" markerId="seq2" />
 
         <SeqBlock
-          x={588}
+          x={576}
           y={278}
-          w={246}
+          w={276}
           h={56}
           kind="par"
           guard="Parallel Asset & Audio Fetch"
           tint="rgba(254, 243, 199, 0.35)"
           badgeFill="#fde68a"
         />
-        <text x={600} y={313} fill="#18181b" fontSize={9.5} fontWeight={600} fontFamily={FONT_MONO}>
+        <text x={590} y={313} fill="#18181b" fontSize={9} fontWeight={600} fontFamily={FONT_MONO}>
           Pixabay · Pexels · Wikimedia · Openverse
         </text>
-        <text x={600} y={327} fill="#18181b" fontSize={9.5} fontWeight={600} fontFamily={FONT_MONO}>
+        <text x={590} y={327} fill="#18181b" fontSize={9} fontWeight={600} fontFamily={FONT_MONO}>
           Logos · Chrome Shot · Lyria 2 · 14 SFX
         </text>
 

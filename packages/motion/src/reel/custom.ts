@@ -54,6 +54,12 @@ export interface CustomInspectMessage {
   /** Figures the graphic may show, as plain digits. */
   allowNumbers?: string[];
 }
+/** Asks the frame which visible texts fall inside a normalized (0..1) region of the custom graphic. */
+export interface CustomHitTestMessage {
+  mpReel: string;
+  hitTest: number;
+  rect: { x: number; y: number; w: number; h: number };
+}
 export interface CustomReplyMessage {
   mpReel: string;
   ready?: true;
@@ -65,6 +71,9 @@ export interface CustomReplyMessage {
   /** The answer to an inspect message. */
   inspected?: number;
   report?: CustomReport;
+  /** The answer to a hitTest message (visible text strings inside the circled box). */
+  hitTested?: number;
+  texts?: string[];
 }
 
 /** What the frame's review found: the critic's summary and every script error it saw. */
@@ -143,6 +152,22 @@ export function seedOf(id: string): number {
 
 let tokens = 0;
 
+type CustomHitTestFn = (rect: { x: number; y: number; w: number; h: number }) => Promise<string[]>;
+const CUSTOM_HIT_TESTERS = new WeakMap<HTMLIFrameElement, CustomHitTestFn>();
+
+/**
+ * Safely queries a mounted sandboxed custom scene iframe for visible text elements overlapping a
+ * normalized (0..1) region inside that iframe. Uses the per-frame token `postMessage` channel so
+ * `sandbox="allow-scripts"` stays strictly opaque. Returns `[]` on timeout or unknown iframe.
+ */
+export function hitTestCustomIframe(
+  iframe: HTMLIFrameElement,
+  rect: { x: number; y: number; w: number; h: number },
+): Promise<string[]> {
+  const fn = CUSTOM_HIT_TESTERS.get(iframe);
+  return fn ? fn(rect) : Promise.resolve([]);
+}
+
 export interface CustomFrame extends Tpl {
   /** Resolves when the frame has built its graphic (or failed: it then shows nothing). */
   ready: Promise<void>;
@@ -154,6 +179,8 @@ export interface CustomFrame extends Tpl {
   buildError(): string | null;
   /** Runs the film critic inside the frame (null when the frame failed or didn't answer). */
   inspect(opts?: { allowNumbers?: string[] }): Promise<CustomReport | null>;
+  /** Reads visible text strings overlapping a normalized (0..1) region inside the frame. */
+  hitTest(rect: { x: number; y: number; w: number; h: number }): Promise<string[]>;
   destroy(): void;
 }
 
@@ -203,6 +230,7 @@ export function customFrame(opts: {
   });
   const waiters: { id: number; done: () => void; timer?: number }[] = [];
   const reports = new Map<number, (r: CustomReport | null) => void>();
+  const hitTests = new Map<number, (texts: string[]) => void>();
   const timers = new Set<number>();
   const later = (fn: () => void, ms: number): number | undefined => {
     if (!view) return undefined;
@@ -219,10 +247,14 @@ export function customFrame(opts: {
     timers.delete(t);
   };
   let inspectSeq = 0;
+  let hitTestSeq = 0;
   const flushReports = () => {
     const pending = [...reports.values()];
     reports.clear();
     for (const done of pending) done(null);
+    const pendingHits = [...hitTests.values()];
+    hitTests.clear();
+    for (const done of pendingHits) done([]);
   };
   const settle = () => {
     if (failed) flushReports();
@@ -251,6 +283,11 @@ export function customFrame(opts: {
       const done = reports.get(d.inspected);
       reports.delete(d.inspected);
       done?.(d.report ?? null);
+    }
+    if (typeof d.hitTested === 'number') {
+      const done = hitTests.get(d.hitTested);
+      hitTests.delete(d.hitTested);
+      done?.(Array.isArray(d.texts) ? d.texts.filter((t): t is string => typeof t === 'string') : []);
     }
     if (d.error) {
       failed = true;
@@ -290,6 +327,25 @@ export function customFrame(opts: {
       settle();
     }
   }, timeoutMs);
+
+  const hitTest: CustomHitTestFn = async (rect) => {
+    await ready;
+    const win = frame.contentWindow;
+    if (failed || !win) return [];
+    const id = ++hitTestSeq;
+    return new Promise<string[]>((done) => {
+      const t = later(() => {
+        if (hitTests.delete(id)) done([]);
+      }, 350);
+      hitTests.set(id, (texts) => {
+        cancel(t);
+        done(texts);
+      });
+      const msg: CustomHitTestMessage = { mpReel: token, hitTest: id, rect };
+      win.postMessage(msg, '*');
+    });
+  };
+  CUSTOM_HIT_TESTERS.set(frame, hitTest);
 
   return {
     el,
@@ -343,7 +399,9 @@ export function customFrame(opts: {
         win.postMessage(msg, '*');
       });
     },
+    hitTest,
     destroy() {
+      CUSTOM_HIT_TESTERS.delete(frame);
       view?.removeEventListener('message', onMessage);
       cancel(giveUp);
       for (const t of [...timers]) cancel(t);

@@ -4,6 +4,8 @@ import type { AIProvider, ProviderRequest, ProviderResponse } from '../router';
 const EXPECTED_TEXT = { type: 'text' as const, languages: ['en'] };
 const EXPECTED_IMAGE = { type: 'image' as const };
 const EXPECTED_OUTPUTS = [EXPECTED_TEXT];
+/** Longest an on-device prompt may run (model load + generation) before it is aborted. */
+const ON_DEVICE_TIMEOUT_MS = 45_000;
 
 interface ChromeLanguageModelGlobal {
   LanguageModel?: {
@@ -95,6 +97,15 @@ export function firebaseProvider(getAI: () => Promise<AI>): AIProvider {
 
       const execute = async (withImages: boolean) => {
         const expectedInputs = withImages ? [EXPECTED_TEXT, EXPECTED_IMAGE] : [EXPECTED_TEXT];
+        // The Prompt API takes an AbortSignal: a stuck on-device prompt must not leave the note
+        // spinning forever. `@firebase/ai` 3.1.0 forwards promptOptions as-is to session.prompt()
+        // (its type only lists responseConstraint, so the object is built first).
+        const promptOptions = {
+          responseConstraint: onDeviceSchema,
+          ...(typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+            ? { signal: AbortSignal.timeout(ON_DEVICE_TIMEOUT_MS) }
+            : {}),
+        };
         const model = getGenerativeModel(ai, {
           // Our schema uses the constant names; the SDK's values are lowercase strings.
           mode: InferenceMode[effectiveMode],
@@ -116,7 +127,7 @@ export function firebaseProvider(getAI: () => Promise<AI>): AIProvider {
               expectedOutputs: EXPECTED_OUTPUTS,
               initialPrompts: [{ role: 'system', content: [{ type: 'text', value: req.system }] }],
             },
-            promptOptions: { responseConstraint: onDeviceSchema },
+            promptOptions,
           },
         });
         const parts: Part[] = [{ type: 'text', text: req.prompt }];

@@ -2,6 +2,7 @@
 export { mountReel, type ReelData, type ReelHandle } from './mount';
 export {
   customFrame,
+  hitTestCustomIframe,
   inspectCustomScene,
   reelCustomDoc,
   reelCustomScene,
@@ -10,6 +11,13 @@ export {
   type ReelCustomAssets,
   type ReelCustomScene,
 } from './custom';
+export {
+  circledScore,
+  groupText,
+  pickCircledTexts,
+  textGroupOf,
+  type CircledText,
+} from './text-group';
 export {
   compileReel,
   reelFontCss,

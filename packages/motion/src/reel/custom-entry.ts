@@ -8,11 +8,13 @@ import { buildCustom } from '../components/custom/build';
 import { inspectBeat } from '../film/critic';
 import creatorDark from '../styles/creator-dark.json' with { type: 'json' };
 import type {
+  CustomHitTestMessage,
   CustomInspectMessage,
   CustomReplyMessage,
   CustomSeekMessage,
   ReelCustomScene,
 } from './custom';
+import { circledScore, groupText, pickCircledTexts, textGroupOf, type CircledText } from './text-group';
 
 declare global {
   interface Window {
@@ -104,10 +106,62 @@ if (scene && root) {
     seekSafe(lastMs);
     reply({ inspected: m.inspect, report: { summary, errors: [...errors] } });
   };
+  const hitTest = (m: CustomHitTestMessage) => {
+    const texts: string[] = [];
+    try {
+      const box = root.getBoundingClientRect();
+      const rx0 = m.rect.x;
+      const ry0 = m.rect.y;
+      const rx1 = m.rect.x + m.rect.w;
+      const ry1 = m.rect.y + m.rect.h;
+      const clean = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
+      const isShown = (el: Element): boolean => {
+        for (let cur: Element | null = el; cur && cur !== root; cur = cur.parentElement) {
+          const st = window.getComputedStyle(cur);
+          if (st.display === 'none' || st.visibility === 'hidden') return false;
+          if (st.opacity !== '' && Number(st.opacity) < 0.05) return false;
+        }
+        return true;
+      };
+      if (box.width > 0 && box.height > 0) {
+        const seen = new Set<Element>();
+        const cands: CircledText[] = [];
+        const circleArea = Math.max(0, rx1 - rx0) * Math.max(0, ry1 - ry0);
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (!clean(node.textContent)) continue;
+          const el = node.parentElement;
+          if (!el || !isShown(el)) continue;
+          const group = textGroupOf(el, root);
+          if (seen.has(group)) continue;
+          const r = group.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) continue;
+          const bx0 = (r.left - box.left) / box.width;
+          const by0 = (r.top - box.top) / box.height;
+          const bx1 = (r.right - box.left) / box.width;
+          const by1 = (r.bottom - box.top) / box.height;
+          const ox = Math.min(bx1, rx1) - Math.max(bx0, rx0);
+          const oy = Math.min(by1, ry1) - Math.max(by0, ry0);
+          if (ox <= 0 || oy <= 0) continue;
+          seen.add(group);
+          const text = groupText(group).slice(0, 80);
+          if (text) cands.push({ text, score: circledScore(ox * oy, (bx1 - bx0) * (by1 - by0), circleArea) });
+        }
+        texts.push(...pickCircledTexts(cands, 8));
+      }
+    } catch {
+      // Never break the custom frame on hitTest failure.
+    }
+    reply({ hitTested: m.hitTest, texts });
+  };
   window.addEventListener('message', (e) => {
     if (e.source !== parent) return;
-    const m = e.data as Partial<CustomSeekMessage & CustomInspectMessage> | null;
+    const m = e.data as Partial<CustomSeekMessage & CustomInspectMessage & CustomHitTestMessage> | null;
     if (!m || m.mpReel !== scene.token) return;
+    if (typeof m.hitTest === 'number' && m.rect) {
+      hitTest(m as CustomHitTestMessage);
+      return;
+    }
     if (typeof m.inspect === 'number') {
       if (comp) review(m as CustomInspectMessage);
       return;

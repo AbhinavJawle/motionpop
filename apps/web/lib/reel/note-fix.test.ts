@@ -858,12 +858,20 @@ describe('runReelNoteFix: Local LLM resilience & explicit provider targets', () 
     expect(r).toMatchObject({ kind: 'applied', ranOn: 'device', message: 'Changed the title.' });
   });
 
-  it('on-device Nano removes the graphic on "remove this" at 0 credits even if Nano conservatively escalates', async () => {
+  it('on-device "remove this" on the whole graphic removes it at 0 credits even if Nano conservatively escalates', async () => {
     const t = setup((id: string) =>
       id === 'reel.note.local'
         ? { action: 'escalate', message: 'Complex design needed' }
         : titleAnswer,
     );
+    // The circle covers every text of the graphic.
+    t.deps.look = vi.fn(async () => ({
+      target: {
+        parts: ['graphic' as const],
+        texts: ['Seamlessly and let AI', 'Train fast', 'Write well'],
+        pictures: [],
+      },
+    }));
     t.store.getState().exec(
       addReelNote('r1', {
         id: 'n-rm',
@@ -879,5 +887,29 @@ describe('runReelNoteFix: Local LLM resilience & explicit provider targets', () 
     const scene = t.store.getState().project?.reel?.scenes[0];
     expect(scene?.layout).toBe('speaker');
     expect(scene?.content).toEqual({ template: 'none' });
+  });
+
+  it('on-device "remove this" on one part never clears the whole graphic (live audit 2026-11-28)', async () => {
+    // Only the (required) title is circled: it can't be removed alone, so the note escalates.
+    const t = setup((id: string) =>
+      id === 'reel.note.local'
+        ? { action: 'edit', field: 'remove', to: 'graphic', message: 'Removed the graphic' }
+        : titleAnswer,
+    );
+    const before = t.scene();
+    t.store.getState().exec(
+      addReelNote('r1', {
+        id: 'n-rm',
+        tMs: 1200,
+        shape: { kind: 'circle', points: [0.5, 0.2, 0.3, 0.06] },
+        text: 'remove this',
+        status: 'open',
+      }),
+    );
+    const r = await runReelNoteFix(t.deps, 'r1', 'n-rm', DEVICE);
+    expect(r).toMatchObject({ kind: 'escalate' });
+    expect(r.kind === 'escalate' && r.message).not.toBe('Removed the graphic');
+    expect(t.credits.balance()).toBe(50);
+    expect(t.scene().content).toEqual(before.content);
   });
 });

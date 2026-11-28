@@ -94,6 +94,8 @@ describe('firebaseProvider', () => {
             type: 'object',
             properties: { nested: { type: 'string' } },
           },
+          // A stuck on-device prompt is aborted instead of spinning forever.
+          signal: expect.any(AbortSignal),
         },
       },
     });

@@ -13,8 +13,13 @@ import { draftToReelPlan, reelDraftLocalTask, type ReelDraftOutput } from './dra
 import { reelNoteContext } from './note';
 import {
   applyReelNoteLocal,
+  extractCustomHtmlTexts,
+  extractSceneTexts,
+  hideElementInHtml,
   reelNoteLocalInput,
   reelNoteLocalTask,
+  replaceTextInHtml,
+  tryCompoundReelNote,
   tryDeterministicReelNote,
   type ReelNoteLocalOutput,
 } from './note-local';
@@ -153,17 +158,131 @@ describe('hybrid on-device reel & pip tasks (Gemini Nano)', () => {
     expect(hookEdit.hook).toBe('New Hook');
   });
 
-  it('reel.note.local escalates custom graphic content edits but allows bg/tag tweaks', () => {
-    const customCtx = reelNoteContext(SAMPLE_SCENES[4]!, WORDS, 'mono');
+  it('reel.note.local supports surgical text/stat/multi-field edits and sub-element hiding on custom scenes while escalating structural code ops', () => {
+    const richCustom: ReelScene = {
+      id: 's-custom-rich',
+      startMs: 0,
+      endMs: 3000,
+      layout: 'split',
+      bg: 'dark',
+      content: {
+        template: 'custom',
+        title: 'Inside the White House',
+        brief: 'editorial house callout',
+        html: '<div class="scene"><h1>Inside the <em>White</em> House</h1><div class="stat">40%</div><div class="badge"><span class="dot"></span><span>SOUTH PORTICO</span></div></div>',
+        css: '.scene{}',
+        script: 'return 1;',
+      },
+    };
+    const customCtx = reelNoteContext(richCustom, WORDS, 'mono');
+
+    // Extracts readable visible texts directly from custom HTML (including inline tags).
+    const texts = extractSceneTexts(richCustom.content);
+    expect(texts).toContain('Inside the White House');
+    expect(texts).toContain('40%');
+    expect(texts).toContain('SOUTH PORTICO');
+
+    // Multi-field edit (headline + stat + light background) in ONE on-device call.
+    const multi = applyReelNoteLocal(customCtx, {
+      action: 'edit',
+      message: 'Updated headline, stat, and light bg',
+      field: 'replace',
+      from: 'Inside the White House || 40%',
+      to: 'SHIP IN 60 SECONDS || 300ms',
+      bg: 'light',
+    });
+    expect(multi.changed).toBe(true);
+    expect(multi.escalate).toBe(false);
+    expect(multi.scene.bg).toBe('light');
+    expect(multi.scene.content.template).toBe('custom');
+    if (multi.scene.content.template === 'custom') {
+      expect(multi.scene.content.html).toContain('SHIP IN 60 SECONDS');
+      expect(multi.scene.content.html).toContain('300ms');
+      expect(multi.scene.content.html).toContain('SOUTH PORTICO');
+      expect(multi.scene.content.title).toBe('SHIP IN 60 SECONDS');
+    }
+
+    // Generic `from: "headline || stat"` also resolves cleanly on custom scenes.
+    const genericMulti = applyReelNoteLocal(customCtx, {
+      action: 'edit',
+      message: 'Updated headline and stat',
+      field: 'replace',
+      from: 'headline || stat',
+      to: 'BUILT IN CHROME || 0ms',
+      bg: 'light',
+    });
+    expect(genericMulti.changed).toBe(true);
+    if (genericMulti.scene.content.template === 'custom') {
+      expect(genericMulti.scene.content.html).toContain('BUILT IN CHROME');
+      expect(genericMulti.scene.content.html).toContain('0ms');
+    }
+
+    // HTML-escapes replacement text so XSS tags can never be injected into custom HTML.
+    const xss = replaceTextInHtml('<h1>Hello</h1>', 'Hello', '<script>alert(1)</script>');
+    expect(xss.hit).toBe(true);
+    expect(xss.next).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(xss.next).not.toContain('<script>');
+
+    // Surgical removal hides ONLY the circled badge wrapper (not the whole graphic!) and keeps DOM node intact.
+    const hidBadge = applyReelNoteLocal(customCtx, {
+      action: 'edit',
+      message: 'Removed SOUTH PORTICO',
+      field: 'remove',
+      from: 'SOUTH PORTICO',
+    });
+    expect(hidBadge.changed).toBe(true);
+    expect(hidBadge.scene.content.template).toBe('custom');
+    if (hidBadge.scene.content.template === 'custom') {
+      expect(hidBadge.scene.content.html).toMatch(
+        /<div class="badge" style="display:none !important;visibility:hidden !important;">/,
+      );
+      expect(hidBadge.scene.content.html).toContain('Inside the <em>White</em> House');
+      // Hidden element is omitted from future visible text extraction.
+      expect(extractCustomHtmlTexts(hidBadge.scene.content.html)).not.toContain('SOUTH PORTICO');
+    }
+
+    // Deterministic "remove this" with circledTexts hides ONLY the circled sub-element (never wipes the whole scene).
+    const detSurgical = tryDeterministicReelNote(customCtx, 'remove this', {
+      parts: ['graphic'],
+      circledTexts: ['SOUTH PORTICO'],
+    });
+    expect(detSurgical?.changed).toBe(true);
+    expect(detSurgical?.scene.content.template).toBe('custom');
+    if (detSurgical?.scene.content.template === 'custom') {
+      expect(detSurgical.scene.content.html).toContain('display:none !important');
+      expect(detSurgical.scene.content.html).toContain('Inside the <em>White</em> House');
+    }
+
+    // Explicit "remove the graphic" still clears the entire custom scene.
+    const detWhole = tryDeterministicReelNote(customCtx, 'remove the graphic', {
+      parts: ['graphic'],
+      circledTexts: ['SOUTH PORTICO'],
+    });
+    expect(detWhole?.changed).toBe(true);
+    expect(detWhole?.scene.content).toEqual({ template: 'none' });
+
+    // Nonexistent explicit remove target escalates cleanly instead of nuking the graphic.
+    const badRemove = applyReelNoteLocal(customCtx, {
+      action: 'edit',
+      message: 'Remove nonexistent badge',
+      field: 'remove',
+      from: 'NOT IN SCENE',
+    });
+    expect(badRemove.changed).toBe(false);
+    expect(badRemove.escalate).toBe(true);
+    expect(badRemove.scene.content.template).toBe('custom');
+
+    // Structural custom code edits (add_item, icon, style) still cleanly escalate.
     const blocked = applyReelNoteLocal(customCtx, {
       action: 'edit',
-      message: 'Tried editing custom title',
-      field: 'title',
-      to: 'Something else',
+      message: 'Add new custom card',
+      field: 'add_item',
+      to: 'New row',
     });
     expect(blocked.changed).toBe(false);
     expect(blocked.escalate).toBe(true);
 
+    // Background switch still works cleanly on custom scenes.
     const allowedBg = applyReelNoteLocal(customCtx, {
       action: 'edit',
       message: 'Light background',
@@ -171,6 +290,47 @@ describe('hybrid on-device reel & pip tasks (Gemini Nano)', () => {
     });
     expect(allowedBg.changed).toBe(true);
     expect(allowedBg.scene.bg).toBe('light');
+
+    // Multi-field edit (`headline || stat` + `bg`) also works on built-in `counter` scenes.
+    const counterCtx = reelNoteContext(SAMPLE_SCENES[0]!, WORDS, 'mono');
+    expect(extractSceneTexts(SAMPLE_SCENES[0]!.content)).toContain('40%');
+    const counterMulti = applyReelNoteLocal(counterCtx, {
+      action: 'edit',
+      message: 'Updated headline, stat, and bg',
+      field: 'replace',
+      from: 'Old label || 40%',
+      to: 'SHIP IN 60 SECONDS || 300ms',
+      bg: 'dark',
+    });
+    expect(counterMulti.changed).toBe(true);
+    expect(counterMulti.scene.bg).toBe('dark');
+    expect(counterMulti.scene.content).toMatchObject({
+      template: 'counter',
+      label: 'SHIP IN 60 SECONDS',
+      value: 300,
+      decimals: 0,
+      prefix: '',
+      suffix: 'ms',
+    });
+
+    // Surgical removal on built-in `headline` kicker and `list` bullet keeps the rest of the graphic intact.
+    const headlineCtx = reelNoteContext(SAMPLE_SCENES[1]!, WORDS, 'mono');
+    const rmKicker = tryDeterministicReelNote(headlineCtx, 'remove this', {
+      parts: ['graphic'],
+      circledTexts: ['INTRO'],
+    });
+    expect(rmKicker?.changed).toBe(true);
+    expect(rmKicker?.scene.content).toEqual({ template: 'headline', title: 'Hello world' });
+
+    // `hideElementInHtml` leaves outer wrappers intact when target is a leaf element.
+    const leafHide = hideElementInHtml(
+      '<section><h1>Main</h1><p>Keep me</p><span>Drop me</span></section>',
+      'Drop me',
+    );
+    expect(leafHide.hit).toBe(true);
+    expect(leafHide.next).toContain('<h1>Main</h1>');
+    expect(leafHide.next).toContain('<p>Keep me</p>');
+    expect(leafHide.next).toContain('<span style="display:none !important;visibility:hidden !important;">Drop me</span>');
   });
 
   it('reel.note.local never breaks speaker-only templates with non-speaker layouts', () => {
@@ -802,5 +962,180 @@ describe('chromeOnDeviceProvider multimodal support', () => {
     expect(promptSpy).toHaveBeenCalledTimes(2);
     expect(promptSpy.mock.calls[1]![0]).toBe('remove this');
     expect(destroySpy).toHaveBeenCalledTimes(2);
+  });
+});
+
+// Regressions from the 2026-11-28 live Draw-a-Note audit (real browser, real custom iframe).
+describe('reel.note.local surgical edits (audit 2026-11-28)', () => {
+  const custom: ReelScene = {
+    id: 's-audit-custom',
+    startMs: 0,
+    endMs: 4000,
+    layout: 'split',
+    bg: 'dark',
+    content: {
+      template: 'custom',
+      title: 'Inside the White House',
+      brief: 'callout with a count-up stat and two badges',
+      html:
+        '<div class="scene"><p class="kicker">INSIDE STORY</p><h1>Inside the <em>White</em> House</h1>' +
+        '<div class="stat"><span class="count">0%</span><span class="unit">of rooms restored</span></div>' +
+        '<div class="badges"><span class="pill">SOUTH PORTICO</span><span class="pill">EST. 1800</span></div></div>',
+      css: '.scene{}',
+      script:
+        "const c = root.querySelector('.count');\nreturn { seek(t) { const k = Math.min(1, t / 1200); c.textContent = Math.round(40 * k) + \"%\"; } };",
+    },
+  };
+  const counter = SAMPLE_SCENES[0]!;
+  const headline: ReelScene = {
+    id: 's-audit-headline',
+    startMs: 0,
+    endMs: 3000,
+    layout: 'split',
+    tag: 'TOOLS',
+    content: { template: 'headline', kicker: 'NEW', title: 'Ship faster with AI', sub: 'Zero setup needed' },
+  };
+  const ctxOf = (scene: ReelScene) => reelNoteContext(scene, WORDS, 'mono');
+  const html = (r: { scene: ReelScene }) =>
+    r.scene.content.template === 'custom' ? r.scene.content.html : '';
+
+  it('"remove this" on one circled badge removes only that badge even when Nano says to="graphic"', () => {
+    const res = applyReelNoteLocal(
+      ctxOf(custom),
+      { action: 'edit', field: 'remove', to: 'graphic', message: 'Removed the graphic' },
+      { circledTexts: ['SOUTH PORTICO'], noteText: 'remove this' },
+    );
+    expect(res.changed).toBe(true);
+    expect(res.scene.content.template).toBe('custom');
+    expect(html(res)).toMatch(/display:none[^>]*>SOUTH PORTICO/);
+    expect(html(res)).toContain('EST. 1800');
+    expect(res.message).toBe('Removed "SOUTH PORTICO"');
+  });
+
+  it('never clears the scene when the circled part cannot be removed (escalates instead)', () => {
+    const res = applyReelNoteLocal(
+      ctxOf(headline),
+      { action: 'edit', field: 'remove', message: 'Removed it' },
+      { circledTexts: ['Ship faster with AI'], noteText: 'remove this' },
+    );
+    expect(res.escalate).toBe(true);
+    expect(res.scene).toBe(headline);
+    const det = tryDeterministicReelNote(ctxOf(headline), 'remove this', {
+      circledTexts: ['Ship faster with AI'],
+    });
+    expect(det).toBeNull();
+  });
+
+  it('"remove this" on a built-in kicker removes the kicker only', () => {
+    const det = tryDeterministicReelNote(ctxOf(headline), 'remove this', { circledTexts: ['new'] });
+    expect(det?.scene.content).toEqual({ template: 'headline', title: 'Ship faster with AI', sub: 'Zero setup needed' });
+  });
+
+  it('still clears the whole graphic when the note asks for it or the circle covers everything', () => {
+    const asked = applyReelNoteLocal(
+      ctxOf(custom),
+      { action: 'edit', field: 'remove', to: 'graphic', message: 'Removed the graphic' },
+      { circledTexts: ['SOUTH PORTICO'], noteText: 'remove the whole graphic' },
+    );
+    expect(asked.scene.content.template).toBe('none');
+    const all = tryDeterministicReelNote(ctxOf(headline), 'remove this', {
+      circledTexts: ['new', 'Ship faster with AI', 'Zero setup needed'],
+    });
+    expect(all?.scene.content.template).toBe('none');
+  });
+
+  it('hides a script-drawn count-up the user circled ("40%" on screen, "0%" in the HTML)', () => {
+    const r = hideElementInHtml(
+      (custom.content as Extract<ReelScene['content'], { template: 'custom' }>).html,
+      '40%',
+    );
+    expect(r.hit).toBe(true);
+    expect(r.next).toMatch(/class="count" style="display:none[^"]*">0%/);
+  });
+
+  it('changes a script-drawn stat (number literal and unit) for "update stat to 300ms"', () => {
+    const res = applyReelNoteLocal(ctxOf(custom), {
+      action: 'edit',
+      field: 'replace',
+      from: '40%',
+      to: '300ms',
+      message: 'Updated',
+    });
+    expect(res.changed).toBe(true);
+    const c = res.scene.content as Extract<ReelScene['content'], { template: 'custom' }>;
+    expect(c.script).toContain('Math.round(300 * k) + "ms"');
+  });
+
+  it('never half-applies a multi-pair replace (placeholder "Old Headline" is not on screen)', () => {
+    const res = applyReelNoteLocal(ctxOf(custom), {
+      action: 'edit',
+      field: 'replace',
+      from: 'Old Headline || 40%',
+      to: 'SHIP IN 60 SECONDS || 300ms',
+      bg: 'light',
+      message: 'Updated',
+    });
+    expect(res.escalate).toBe(true);
+    expect(res.scene).toBe(custom);
+  });
+
+  it('does not report a bg-only change as a landed text edit', () => {
+    const res = applyReelNoteLocal(ctxOf(headline), {
+      action: 'edit',
+      field: 'replace',
+      from: 'Not on screen',
+      to: 'x',
+      bg: 'light',
+      message: 'Updated',
+    });
+    expect(res.escalate).toBe(true);
+  });
+
+  it('generic "headline || stat" pairs land on custom and counter scenes', () => {
+    const out: ReelNoteLocalOutput = {
+      action: 'edit',
+      field: 'replace',
+      from: 'headline || stat',
+      to: 'SHIP IN 60 SECONDS || 300ms',
+      bg: 'light',
+      message: 'Updated',
+    };
+    // The live hit-test hands the on-screen value ("40%"), not the HTML's first frame ("0%").
+    const onCustom = applyReelNoteLocal(ctxOf(custom), out, { circledTexts: ['40%'] });
+    const c = onCustom.scene.content as Extract<ReelScene['content'], { template: 'custom' }>;
+    expect(c.html).toContain('<h1>SHIP IN 60 SECONDS</h1>');
+    expect(c.script).toContain('Math.round(300 * k) + "ms"');
+    // Without it, editing the "0%" placeholder would change nothing on screen: escalate instead.
+    expect(applyReelNoteLocal(ctxOf(custom), out).escalate).toBe(true);
+    expect(onCustom.scene.bg).toBe('light');
+    const onCounter = applyReelNoteLocal(ctxOf(counter), out);
+    expect(onCounter.scene.content).toMatchObject({ label: 'SHIP IN 60 SECONDS', value: 300, suffix: 'ms' });
+  });
+
+  it('reads custom texts as the circle does and never flattens an element the script looks up', () => {
+    const c = custom.content as Extract<ReelScene['content'], { template: 'custom' }>;
+    const texts = extractCustomHtmlTexts(c.html, c.script);
+    expect(texts).toEqual(['INSIDE STORY', 'Inside the White House', '0%', 'of rooms restored', 'SOUTH PORTICO', 'EST. 1800']);
+    // A container match would rewrite `.stat` and delete `.count`, which the script queries.
+    expect(replaceTextInHtml(c.html, '0% of rooms restored', '300ms', c.script).hit).toBe(false);
+    expect(replaceTextInHtml(c.html, 'Inside the White House', 'SHIP IT', c.script).next).toContain('<h1>SHIP IT</h1>');
+  });
+
+  it('parses the compound note from the live failure report exactly (counter and custom)', () => {
+    const note = 'change headline to SHIP IN 60 SECONDS, make it light, and update stat to 300ms';
+    const onCounter = tryCompoundReelNote(ctxOf(counter), note);
+    expect(onCounter?.clauses).toBe(3);
+    expect(onCounter?.applied.scene.content).toMatchObject({ label: 'SHIP IN 60 SECONDS', value: 300, suffix: 'ms' });
+    expect(onCounter?.applied.scene.bg).toBe('light');
+    const onCustom = tryCompoundReelNote(ctxOf(custom), note, { circledTexts: ['40%'] });
+    const c = onCustom?.applied.scene.content as Extract<ReelScene['content'], { template: 'custom' }>;
+    expect(c.html).toContain('SHIP IN 60 SECONDS');
+    expect(c.script).toContain('Math.round(300 * k) + "ms"');
+    expect(onCustom?.applied.scene.bg).toBe('light');
+  });
+
+  it('compound parser changes nothing when any clause is not understood or does not land', () => {
+    expect(tryCompoundReelNote(ctxOf(counter), 'change headline to X and add a rocket animation')).toBeNull();
+    expect(tryCompoundReelNote(ctxOf(headline), 'make it light and update stat to 300ms')).toBeNull();
   });
 });

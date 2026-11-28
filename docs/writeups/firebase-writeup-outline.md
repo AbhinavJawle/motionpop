@@ -1,8 +1,8 @@
 # Motionpop — `#BuildHybridAI` Hackathon Devpost Write-Up
 
 > **Track:** Web (Chrome) — eligible for **Best Web / Chrome App ($3,000)** and **Grand Prize ($10,000)**
-> **Open Source:** Apache-2.0 (`https://github.com/AbhinavJawle/motionpop`)
-> **Architecture deep dive:** `/how-it-works`
+> **Open Source & Free:** Apache-2.0 (`https://github.com/AbhinavJawle/motionpop`) · 100% free to use (15 free welcome credits + 500 free judge credits + unlimited `0`-credit Chrome Gemini Nano & 1080p MP4/WebM exports; zero subscription/card required) · built from scratch Nov 11–30, 2026 (first commit `111b99f`)
+> **Architecture deep dive & 5-second live Nano test:** `/how-it-works`
 
 ---
 
@@ -44,6 +44,16 @@ Every AI call in Motionpop goes through a single typed router (**`packages/ai/sr
     9. `slots.detect` (`packages/ai/src/tasks/slots-detect.ts`, wired in `apps/web/lib/pipeline/browser-deps.ts`) — chunked ≤ 400-word spoken-moment detection on Nano honoring Remote Config `routing_slots_detect_device_max_words`, with deterministic local fallback.
     10. `direct.plan` (`packages/ai/src/tasks/direct-plan.ts`) — whole-video energy arc planning (`ONLY_ON_DEVICE` on device pass).
     11. `prompt.prefill` (`packages/ai/src/tasks/prompt-prefill.ts`) — instant slot prompt suggestions (`ONLY_ON_DEVICE`).
+- **What Gemini Nano does on your device (0 credits, works offline):**
+  - **Reel frame notes:** circle part of a graphic and say "remove this", and only that part goes. Retitle it, change a number, or flip light/dark or the layout.
+  - **Slot edits:** quick edits and frame notes on motion graphics become JSON patches, checked against the component's schema before they apply.
+  - **Pip quick commands:** look, captions, aspect ratio, music and SFX.
+  - **Background work:** spotting key moments, first-draft fills, prompt suggestions and picking a style.
+
+  ![Circle a badge, say "remove this": Gemini Nano removes just that badge, 0 credits](../assets/gifs/nano-circle-remove.gif)
+  ![A Pip quick command runs on-device with Gemini Nano](../assets/gifs/nano-pip-quick.gif)
+
+- **What goes to the cloud (one click, cost shown first):** brand-new graphics, redesigns and multi-step whole-video plans use cloud Gemini, where a larger model is the right tool. The chip says so before you click.
 - **Cloud Frontier Tasks (`ONLY_IN_CLOUD` via Firebase AI Logic + Vertex AI):**
   - `reel.direct` (`gemini-4-neon` + 6 sampled video keyframes across 21 strict reel templates), `reel.edit` (semantic retake second-opinion), `reel.note` & `reel.compose` (sandbox-verified custom motion graphics), `pip.plan` (multi-step whole-timeline execution plans), `media.index` (multimodal B-roll indexing), `film.direct` / `film.build` / `film.vision-critic` (storyboard + parallel custom beats + Vision QA loop), `tts.generate` (`gemini-3.8-flash-tts`), `image.generate` (`gemini-nano-banana-2.1` 1K illustrations & chroma-key cutouts), and server-side Vertex AI `lyria-002` (`/api/reel/music`) for crossfade-looped custom soundtracks.
 - **Engineered around real Gemini Nano constraints:** Every on-device schema is guarded in CI by `packages/ai/src/schema-rules.test.ts` and `packages/ai/src/schema-caps.test.ts` (nesting depth ≤ 3, ≤ 6 optional fields per object, numeric `maxLength` on every free-text string matching Zod, and total prompt `< 8,000` chars—our new tasks measure just `968–1,622` chars, leaving ample headroom inside Nano's 9,216-token multimodal window).

@@ -1,5 +1,6 @@
 'use client';
 
+import { hitTestCustomIframe } from '@motionpop/motion/reel';
 import { costOf } from '@motionpop/schemas';
 import { toast } from 'sonner';
 import { useAIStatus } from '@/lib/ai/ai-status';
@@ -31,6 +32,45 @@ export async function lookAtReel(
   const reel = editorStore.getState().project?.reel;
   if (!stage || !reel) return { target: { parts: [], texts: [], pictures: [] } };
   const target = readReelTarget(stage, region, reel, sceneId);
+  // An AI-written scene draws inside its sandboxed frame, where the page can't read: always ask
+  // the frame (a tag over the graphic may already have put a text in `target.texts`).
+  {
+    const iframe = stage.querySelector<HTMLIFrameElement>(
+      `[data-reel-scene="${CSS.escape(sceneId)}"] iframe[data-reel-custom]`,
+    );
+    if (iframe) {
+      const stageRect = stage.getBoundingClientRect();
+      const frameRect = iframe.getBoundingClientRect();
+      if (
+        stageRect.width > 0 &&
+        stageRect.height > 0 &&
+        frameRect.width > 0 &&
+        frameRect.height > 0
+      ) {
+        const regLeft = stageRect.left + region.x * stageRect.width;
+        const regTop = stageRect.top + region.y * stageRect.height;
+        const regRight = regLeft + region.w * stageRect.width;
+        const regBottom = regTop + region.h * stageRect.height;
+        const x0 = Math.max(0, Math.min(1, (regLeft - frameRect.left) / frameRect.width));
+        const y0 = Math.max(0, Math.min(1, (regTop - frameRect.top) / frameRect.height));
+        const x1 = Math.max(0, Math.min(1, (regRight - frameRect.left) / frameRect.width));
+        const y1 = Math.max(0, Math.min(1, (regBottom - frameRect.top) / frameRect.height));
+        if (x1 > x0 && y1 > y0) {
+          const hitTexts = await hitTestCustomIframe(iframe, {
+            x: x0,
+            y: y0,
+            w: x1 - x0,
+            h: y1 - y0,
+          }).catch(() => []);
+          for (const t of hitTexts) {
+            if (t && !target.texts.includes(t) && target.texts.length < 8) {
+              target.texts.push(t);
+            }
+          }
+        }
+      }
+    }
+  }
   const image = await captureReelRegion(stage, crop);
   return image ? { target, image } : { target };
 }

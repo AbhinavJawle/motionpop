@@ -16,6 +16,7 @@ import { styleFor } from '@/lib/composition/project-to-compile';
 import { newSpendKey, type CreditsClient } from '@/lib/credits/client';
 import { spendWithUi } from '@/lib/credits/spend-with-ui';
 import { sceneFor, schemaFor } from '@/lib/motion/registry';
+import { customPatchRejected } from '@/lib/slots/custom-gate';
 import { newVersion } from '@/lib/slots/new-version';
 import type { QuickEditOutcome } from '@/lib/slots/quick-edit';
 import { sceneGate } from '@/lib/slots/scene-fill';
@@ -176,6 +177,10 @@ export async function runNoteFix(
     return failed();
   }
   const { params, timing } = splitEditDoc(applied.params, defaults);
+  if (customPatchRejected(slot.componentId, slot.params, params)) {
+    await refund();
+    return failed();
+  }
   const ranOn = res.ranOn === 'cloud' ? 'cloud' : 'device';
   const version = newVersion({
     slotId,

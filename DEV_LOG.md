@@ -1342,3 +1342,23 @@ Template:
   - Fixed `/sign-in` welcome credit copy (`20` → live `APP_CONFIG_DEFAULTS.freeCredits` = `15`), `ai-section.tsx` (`Chrome 138+` → `139+`), `preview-pane.tsx` live Remote Config/BYOK/offline handling, `prompt-box.tsx` non-overlapping flex footer, `pip-panel.tsx` `preferOnDevice` respect + `Style` tooltip + voiceover greeting, and polished `/pricing` unconfigured pack copy.
   - Added a 1-click **Test Gemini Nano** live `recipe.resolve` probe button inside `LiveNanoProbe` on `/how-it-works` showing live `inferenceSource: "on_device"`, latency, and JSON output.
   - Replaced user-visible third-party trademarks in style/skill names & prompts with original studio names (keeping all internal IDs intact for saved-project compatibility), updated `docs/third-party.md` with exact package versions + 16 community skill repo attributions, removed stale `ANTHROPIC_API_KEY` from `.env.example`, fixed `README.md` Quickstart (`cp .env.example apps/web/.env.local`), and aligned all counts (`11` Nano tasks, `8` recipes, `11` looks, `8` `reel.draft` templates, `49` specs, `394` test files) across `README.md`, `firebase-writeup-outline.md`, `/how-it-works`, and landing copy.
+
+## 2026-11-28 · Claude Code · Gemini Nano capability audit (frame notes)
+- **Spec / tasks:** audit of the 11 on-device tasks after a live report (multi-field note escalated; circling one badge removed the whole graphic). No Kiro run.
+- **What we did:**
+  - Found the root causes in the browser with a dev-only lab (`/dev/reel-note-lab`, real reel engine + sandboxed custom scene, scripted Nano answer):
+    - circled-text hit-testing glued sibling texts ("SOUTH PORTICOEST. 1800"), so nothing matched;
+    - the fallback then cleared the whole graphic, and Nano's `to:"graphic"` was obeyed even when only one badge was circled;
+    - multi-edit notes half-applied (bg only) and still reported success.
+  - Fixes:
+    - shared `text-group.ts` scoring/grouping for the iframe and the page;
+    - surgical removal of 1–4 circled texts, never a whole clear unless asked or fully circled;
+    - a deterministic compound-note parser runs before Nano;
+    - script-driven custom numbers are patched in the script; no half-applied replace pairs;
+    - a 45 s abort on on-device prompts;
+    - a lint gate on AI patches to custom slot code.
+  - Qualified overclaims: README Chrome version (148+ for the web Prompt API), `note-local.ts` header and prompt, firebase write-up.
+- **What helped:** a real browser lab exposed the glued-text bug that unit tests with hand-written `circledTexts` never could.
+- **What didn't / friction:**
+  - Gemini Nano isn't downloaded on this machine (disk too full), so real Nano output was not tested; everything around it was.
+  - The `reel-custom` route caches for 5 minutes, which served a stale runtime until an incognito tab was used.

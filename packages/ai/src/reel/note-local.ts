@@ -1,11 +1,14 @@
 /**
  * `reel.note.local` — compact, multimodal on-device Gemini Nano handler for talking-head reel
  * frame notes. Runs via Firebase AI Logic / Chrome Prompt API (`ONLY_ON_DEVICE`, 0 credits, works
- * offline) across all 20 built-in reel templates: removals, text/number/caption/hook/tag edits,
- * list/item add & remove, icon picks, template-native style toggles (chart bars/line, compare
- * winner/swap, strike, image/clip fit/zoom/audio, headline accent), background/layout switches,
- * and swaps between the 13 text/data templates. Explicitly escalates custom HTML/JS animations,
- * new photos/logos/screenshots, and full visual redesigns to Qwen / Cloud.
+ * offline). What it handles reliably (audit 2026-11-28): whole-graphic removal, removing one or a
+ * few circled texts / list items / tag / kicker, single text and number edits on the built-in
+ * templates, bg/layout flips, caption/hook/tag edits, icon picks and template-native toggles.
+ * Multi-edit notes ("change X, make it light and set Y") are parsed deterministically by
+ * `tryCompoundReelNote` before Nano is asked, because a 3–4B model drops clauses. On `custom`
+ * (AI-written) scenes, edits depend on the scene's structure: static HTML text and a count-up whose
+ * number literal appears once in the script are patchable; anything else the script draws, and
+ * any new layout, illustration or redesign, escalates to the cloud instead of half-applying.
  */
 import {
   REEL_ICONS,
@@ -19,7 +22,7 @@ import type { Router, TaskDef } from '../router';
 import { findWordRun, type ReelNoteContext } from './note';
 import { cut } from './text';
 
-export const REEL_NOTE_LOCAL_PROMPT_VERSION = 'v4';
+export const REEL_NOTE_LOCAL_PROMPT_VERSION = 'v6';
 
 export const ReelNoteLocalInputSchema = z.object({
   look: z.enum(['mono', 'cream']),
@@ -31,6 +34,7 @@ export const ReelNoteLocalInputSchema = z.object({
   sceneTexts: z.array(z.string().max(120)).max(12),
   sceneValue: z.number().finite().optional(),
   circledParts: z.array(z.enum(['graphic', 'speaker', 'caption', 'tag', 'hook'])).max(5).optional(),
+  circledTexts: z.array(z.string().max(80)).max(6).optional(),
   caption: z.string().max(120).optional(),
   hook: z.string().max(80).optional(),
   /** Optional cropped JPEG of the circled region (Nano supports JPEG input). */
@@ -93,40 +97,44 @@ export const ReelNoteLocalOutputSchema = z.object({
 });
 export type ReelNoteLocalOutput = z.infer<typeof ReelNoteLocalOutputSchema>;
 
-export const REEL_NOTE_LOCAL_SYSTEM_V1 = `You edit one vertical video scene on-device from a user's short note (and optional cropped frame image).
+export const REEL_NOTE_LOCAL_SYSTEM_V1 = `You edit one video scene on-device from a user's short note (and optional cropped frame image).
 Reply with ONLY flat JSON matching the schema.
 
-ALWAYS prefer action="edit" whenever the request fits ANY capability below:
-- Remove/hide graphic ("remove this", "delete it", "just show me"): field="remove", to="graphic" (or layout="speaker")
+ALWAYS prefer action="edit" whenever the request fits ANY capability below — INCLUDING when Template is "custom":
+- Remove ONE highlighted/named text or badge (NOT the whole graphic): field="remove", from="exact visible text"
 - Remove a specific part: field="remove", to="tag" | "hook" | "kicker" | "sub" | "strike" | "icon"
+- Remove the ENTIRE graphic ("remove graphic", "delete whole card", "just show me"): field="remove", to="graphic"
 - Main title/headline/name/text: field="title", to="New text"
 - Kicker/label/top/verb: field="kicker", to="New label" (to="" removes)
 - Subtitle/suffix/button/doneTitle: field="sub", to="New sub" (to="" removes)
 - Corner tag: field="tag", to="SHORT TAG" (to="" removes)
 - Hook banner (only if Hook is shown): field="hook", to="New hook" (to="" removes)
-- Number/zoom/chart value: field="value", to="98%" | "$3.5M" | "1.6x" (for chart point also set from="label")
-- Replace or delete exact visible text: field="replace", from="exact old text", to="new text" (to="" deletes)
+- Number/stat/zoom/chart value: field="value", to="98%" | "$3.5M" | "300ms" | "1.6x" (for chart point also set from="label")
+- Replace 1 OR MULTIPLE visible texts/numbers (use " || " between pairs): field="replace", from="exact visible text" or the word "headline" or "stat" (pairs: "headline || stat"), to="new text" (pairs: "New title || 300ms")
 - Fix a misheard caption word: field="caption", from="wrong word", to="right word"
 - Add a bullet/row/step/line/point: field="add_item", to="New item" (checklist: "Label | Value", chart: "Label: 42")
 - Remove a bullet/row/step/line/point: field="remove_item", from="item text or 1/2/last"
 - Change icon: field="icon", to="rocket" | "zap" | "flame" | "check" | "sparkles" | "trophy" | "clock" | "brain" | "target" | "trending-up"
 - Visual toggle: field="style", to="bars"|"line" (chart) | "left"|"right"|"none"|"swap" (compare) | "strike"|"no-strike" | "frame"|"bleed"|"cover"|"screen-window"|"card" | "mute"|"duck"|"solo" | highlight word (headline accent)
 - Switch template (text/data only): field="swap", template="headline"|"punch"|"cta"|"counter"|"list"|"checklist"|"compare"|"statement"|"quote"|"progress"|"terminal"|"chart"|"flow", to="Title | Item 1; Item 2"
-- Background: bg="light" | "cream" | "dark" (combinable)
-- Layout: layout="split" | "card" | "pip" | "full" | "speaker" (combinable)
+- Background: bg="light" | "cream" | "dark" (combinable with ANY field above!)
+- Layout: layout="split" | "card" | "pip" | "full" | "speaker" (combinable with ANY field above!)
 
 Examples:
-- "remove this" -> {"action":"edit","field":"remove","to":"graphic","message":"Removed the graphic"}
+- "change headline to SHIP IN 60 SECONDS, make it light, and update stat to 300ms" -> {"action":"edit","field":"replace","from":"headline || stat","to":"SHIP IN 60 SECONDS || 300ms","bg":"light","message":"Updated headline, stat, and light bg"}
+- "remove SOUTH PORTICO" -> {"action":"edit","field":"remove","from":"SOUTH PORTICO","message":"Removed SOUTH PORTICO"}
+- Circled texts: "EST. 1800" and note "remove this" -> {"action":"edit","field":"remove","from":"EST. 1800","message":"Removed EST. 1800"}
+- "remove the whole graphic" -> {"action":"edit","field":"remove","to":"graphic","message":"Removed the graphic"}
 - "make it dark and full screen" -> {"action":"edit","bg":"dark","layout":"full","message":"Dark full-screen layout"}
 - "change to 95%" -> {"action":"edit","field":"value","to":"95%","message":"Updated counter to 95%"}
 - "add a bullet: Works offline" -> {"action":"edit","field":"add_item","to":"Works offline","message":"Added bullet"}
-- "switch to bar chart" -> {"action":"edit","field":"style","to":"bars","message":"Switched to bar chart"}
-- "make this a punchline" -> {"action":"edit","field":"swap","template":"punch","message":"Switched to punchline"}
 
-ONLY return action="escalate" for:
-- Writing/editing custom HTML/JS animations, adding a brand-new photo/logo/illustration/website screenshot, or a complex multi-part artistic redesign.
+ONLY return action="escalate" when the user asks to:
+- Invent a brand-new animated layout/illustration/photo/logo/website screenshot or completely redesign the visual art from scratch.
 
 Rules:
+- In "from", copy exact strings from Visible texts / Circled texts, or use the words "headline" / "stat".
+- "remove this" / "delete this" with Circled texts removes ONLY the circled texts (from = the circled text). Use to="graphic" only when the user says graphic, whole, entire or everything.
 - Never invent numbers or facts not in the user's note or visible texts.
 - Keep message under 10 words.`;
 
@@ -134,6 +142,9 @@ export function reelNoteLocalPromptV1(i: ReelNoteLocalInput): string {
   const lines = [
     `Look: ${i.look} | Template: ${i.sceneTemplate} | Layout: ${i.sceneLayout}${i.sceneBg ? ` | Bg: ${i.sceneBg}` : ''}`,
     ...(i.circledParts?.length ? [`Circled: ${i.circledParts.join(', ')}`] : []),
+    ...(i.circledTexts?.length
+      ? [`Circled texts: ${i.circledTexts.map((t) => `"${t}"`).join(', ')}`]
+      : []),
     ...(i.sceneTag ? [`Tag: "${i.sceneTag}"`] : []),
     ...(i.sceneValue !== undefined ? [`Counter value: ${i.sceneValue}`] : []),
     ...(i.sceneTexts.length
@@ -237,13 +248,567 @@ const SKIP_KEYS = new Set([
   'winner',
 ]);
 
-export function extractSceneTexts(content: unknown): string[] {
+function decodeBasicEntities(s: string): string {
+  return s
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&middot;/gi, '·')
+    .replace(/&mdash;/gi, '—')
+    .replace(/&ndash;/gi, '–');
+}
+
+function escapeHtmlText(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function stripTagsToText(fragment: string): string {
+  return decodeBasicEntities(fragment.replace(/<[^>]+>/g, ' '))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const VOID_HTML_TAGS = new Set([
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'param',
+  'source',
+  'track',
+  'wbr',
+  'path',
+  'circle',
+  'rect',
+  'line',
+  'polygon',
+  'polyline',
+  'ellipse',
+  'use',
+]);
+
+const TEXT_ELEMENT_TAGS = new Set([
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'p',
+  'li',
+  'span',
+  'div',
+  'text',
+  'g',
+  'button',
+  'a',
+  'label',
+  'th',
+  'td',
+  'figcaption',
+  'strong',
+  'small',
+  'em',
+  'mark',
+]);
+
+interface HtmlElemSpan {
+  tag: string;
+  start: number;
+  end: number;
+  openTag: string;
+  inner: string;
+  closeTag: string;
+  hiddenByAncestor: boolean;
+}
+
+/**
+ * Stack-based balanced HTML/SVG element scanner so nested `<div>`/`<g>` trees (like a root
+ * `<div class="scene">` wrapping headings, stats, and badges) never get mis-paired by flat regexes.
+ */
+function scanHtmlElements(html: string): HtmlElemSpan[] {
+  const spans: HtmlElemSpan[] = [];
+  const stack: {
+    tag: string;
+    start: number;
+    openEnd: number;
+    openTag: string;
+    hidden: boolean;
+  }[] = [];
+  const tagRe = /<!--[\s\S]*?-->|<(\/)?([a-zA-Z][a-zA-Z0-9-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)(\/)?>/g;
+  let inCodeTag: string | null = null;
+
+  for (const m of html.matchAll(tagRe)) {
+    if (m.index === undefined) continue;
+    const full = m[0];
+    if (full.startsWith('<!--')) continue;
+    const isClose = Boolean(m[1]);
+    const tag = (m[2] ?? '').toLowerCase();
+    const attrs = m[3] ?? '';
+    const isSelfClosing = Boolean(m[4]) || VOID_HTML_TAGS.has(tag);
+
+    if (inCodeTag) {
+      if (isClose && tag === inCodeTag) inCodeTag = null;
+      continue;
+    }
+    if (!isClose && (tag === 'script' || tag === 'style')) {
+      if (!isSelfClosing) inCodeTag = tag;
+      continue;
+    }
+    if (!isClose) {
+      if (isSelfClosing) continue;
+      const parentHidden = stack.length > 0 ? stack[stack.length - 1]!.hidden : false;
+      const selfHidden = /display\s*:\s*none/i.test(attrs);
+      stack.push({
+        tag,
+        start: m.index,
+        openEnd: m.index + full.length,
+        openTag: full,
+        hidden: parentHidden || selfHidden,
+      });
+    } else {
+      for (let i = stack.length - 1; i >= 0; i--) {
+        if (stack[i]!.tag === tag) {
+          const open = stack[i]!;
+          stack.length = i;
+          spans.push({
+            tag,
+            start: open.start,
+            end: m.index + full.length,
+            openTag: open.openTag,
+            inner: html.slice(open.openEnd, m.index),
+            closeTag: full,
+            hiddenByAncestor: open.hidden,
+          });
+          break;
+        }
+      }
+    }
+  }
+  return spans;
+}
+
+/** Direct child elements of `el` among `spans` (spans sorted or not). */
+function childSpansOf(el: HtmlElemSpan, spans: readonly HtmlElemSpan[]): HtmlElemSpan[] {
+  const inside = spans.filter((x) => x !== el && x.start > el.start && x.end <= el.end);
+  return inside.filter((x) => !inside.some((y) => y !== x && y.start < x.start && y.end >= x.end));
+}
+
+/** The element's own text (its text nodes, without its child elements' text). */
+function ownTextOf(el: HtmlElemSpan, spans: readonly HtmlElemSpan[]): string {
+  const offset = el.start + el.openTag.length;
+  let inner = el.inner;
+  for (const k of childSpansOf(el, spans).sort((a, b) => b.start - a.start)) {
+    inner = inner.slice(0, k.start - offset) + ' ' + inner.slice(k.end - offset);
+  }
+  return stripTagsToText(inner);
+}
+
+/** The innermost element that strictly contains `el`, or null. */
+function parentSpanOf(el: HtmlElemSpan, spans: readonly HtmlElemSpan[]): HtmlElemSpan | null {
+  let best: HtmlElemSpan | null = null;
+  for (const x of spans) {
+    if (x === el || x.start >= el.start || x.end < el.end) continue;
+    if (!best || x.start > best.start) best = x;
+  }
+  return best;
+}
+
+/** Class names and ids used inside `fragment` that the script refers to. */
+function referencedHooks(fragment: string, script: string): boolean {
+  for (const m of fragment.matchAll(/\b(class|id)\s*=\s*["']([^"']+)["']/gi)) {
+    const kind = (m[1] ?? '').toLowerCase();
+    for (const name of (m[2] ?? '').split(/\s+/).filter(Boolean)) {
+      if (kind === 'class' && script.includes(`.${name}`)) return true;
+      if (kind === 'id' && (script.includes(`#${name}`) || script.includes(`'${name}'`) || script.includes(`"${name}"`)))
+        return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Extracts readable visible text strings directly from a `custom` scene's HTML (and short display
+ * strings from `script` when HTML has few text nodes) so Gemini Nano can see and surgically patch
+ * custom motion graphics without blind escalation.
+ */
+export function extractCustomHtmlTexts(html: string, script = ''): string[] {
   const out: string[] = [];
+  const push = (raw: string) => {
+    const clean = raw.replace(/\s+/g, ' ').trim();
+    if (!clean || clean.length > 120) return;
+    if (out.some((x) => x.toLowerCase() === clean.toLowerCase())) return;
+    out.push(clean);
+  };
+
+  // 1. Balanced leaf/inline-only elements in document order so `<h1>Inside the <em>White</em> House</h1>` stays intact.
+  // One entry per visible text group, as the circle reads it: a leaf, or running text with its
+  // inline formatting. Containers ("0% of rooms restored" around two spans) are not texts, and an
+  // `<em>` inside running text is part of its sentence, not a text of its own.
+  const spans = scanHtmlElements(html).sort((a, b) => a.start - b.start);
+  for (const el of spans) {
+    if (out.length >= 12) break;
+    if (el.hiddenByAncestor || !TEXT_ELEMENT_TAGS.has(el.tag) || el.tag === 'g') continue;
+    if (/<(div|section|article|ul|ol|table|svg|img|canvas|figure|header|footer|main|nav)\b/i.test(el.inner)) {
+      continue;
+    }
+    const isLeaf = childSpansOf(el, spans).length === 0;
+    if (!isLeaf && !ownTextOf(el, spans)) continue;
+    const parent = parentSpanOf(el, spans);
+    if (parent && TEXT_ELEMENT_TAGS.has(parent.tag) && ownTextOf(parent, spans)) continue;
+    const text = stripTagsToText(el.inner);
+    if (text) push(text);
+  }
+
+  // 2. Any remaining bare text runs between tags (skipping hidden elements & code blocks).
+  if (out.length < 12) {
+    const cleaned = html
+      .replace(/<!--[\s\S]*?-->/g, ' ')
+      .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ');
+    let visibleOnly = cleaned;
+    const hiddenSpans = scanHtmlElements(cleaned)
+      .filter((s) => s.hiddenByAncestor)
+      .sort((a, b) => b.start - a.start);
+    for (const hs of hiddenSpans) {
+      if (hs.end <= visibleOnly.length) {
+        visibleOnly = visibleOnly.slice(0, hs.start) + ' ' + visibleOnly.slice(hs.end);
+      }
+    }
+    for (const m of visibleOnly.matchAll(/>([^<]+)</g)) {
+      if (out.length >= 12) break;
+      const text = decodeBasicEntities(m[1] ?? '').replace(/\s+/g, ' ').trim();
+      if (text && !out.some((x) => x.toLowerCase().includes(text.toLowerCase()))) {
+        push(text);
+      }
+    }
+  }
+
+  // 3. If HTML had very few visible texts (script-generated labels), inspect safe script display strings.
+  if (out.length < 4 && script) {
+    const strRe = /(?:textContent|innerText|title|label|headline|text)\s*[:=]\s*(['"])([^'"\\\n]{2,80})\1/g;
+    for (const m of script.matchAll(strRe)) {
+      if (out.length >= 12) break;
+      const val = (m[2] ?? '').trim();
+      if (!val || /^[.#/]|^https?:|^#[0-9a-f]{3,8}$/i.test(val)) continue;
+      push(val);
+    }
+  }
+
+  return out.slice(0, 12);
+}
+
+/**
+ * Safely replaces visible text inside a `custom` scene's HTML without ever mutating tag names,
+ * attributes, CSS, or `<script>` blocks. Replacement text is HTML-escaped.
+ */
+export function replaceTextInHtml(
+  html: string,
+  from: string,
+  to: string,
+  script = '',
+): { next: string; hit: boolean } {
+  const needle = from.replace(/\s+/g, ' ').trim();
+  if (!needle) return { next: html, hit: false };
+  const escapedTo = escapeHtmlText(to);
+  const pattern = new RegExp(
+    needle
+      .split(' ')
+      .map((part) => escapeRegExp(part))
+      .join('\\s+'),
+    'i',
+  );
+
+  // Pass 1: text runs strictly outside HTML tags and outside <script>/<style> blocks.
+  let hit = false;
+  let inCodeTag: string | null = null;
+  const tokens = html.match(/<[^>]*>|[^<]+/g) ?? [html];
+  const rebuilt = tokens.map((tok) => {
+    if (tok.startsWith('<')) {
+      const open = /^<(script|style)\b/i.exec(tok);
+      const close = /^<\/(script|style)\b/i.exec(tok);
+      if (open?.[1]) inCodeTag = open[1].toLowerCase();
+      else if (close?.[1] && inCodeTag === close[1].toLowerCase()) inCodeTag = null;
+      return tok;
+    }
+    if (inCodeTag || hit) return tok;
+    const decoded = decodeBasicEntities(tok);
+    if (!pattern.test(decoded)) return tok;
+    hit = true;
+    return decoded.replace(pattern, escapedTo);
+  });
+  if (hit) return { next: rebuilt.join(''), hit: true };
+
+  // Pass 2: split inline headings like `Inside the <em>White</em> House` inside nested containers.
+  const spans = scanHtmlElements(html).sort((a, b) => a.start - b.start);
+  for (const el of spans) {
+    if (el.hiddenByAncestor || !TEXT_ELEMENT_TAGS.has(el.tag) || el.tag === 'g') continue;
+    if (
+      /<(div|section|article|ul|ol|table|svg|img|canvas|figure|header|footer|main|nav|script|style)\b/i.test(
+        el.inner,
+      )
+    ) {
+      continue;
+    }
+    const visible = stripTagsToText(el.inner);
+    if (!visible || !pattern.test(visible)) continue;
+    // Rewriting the element flattens its children: only running text (own words plus inline
+    // formatting), never a container of separate texts, and never children the script looks up
+    // (`querySelector('.count')` would return null and the graphic would stop drawing).
+    if (childSpansOf(el, spans).length > 0 && !ownTextOf(el, spans)) continue;
+    if (referencedHooks(el.inner, script)) continue;
+    const replaced = visible.replace(pattern, to).replace(/\s{2,}/g, ' ').trim();
+    const next =
+      html.slice(0, el.start) +
+      `${el.openTag}${escapeHtmlText(replaced)}${el.closeTag}` +
+      html.slice(el.end);
+    return { next, hit: true };
+  }
+  return { next: html, hit: false };
+}
+
+/**
+ * Fallback for script-driven custom scenes: safely replaces matching visible text strictly inside
+ * single- or double-quoted JS string literals, escaping quotes/backslashes/newlines.
+ */
+function replaceTextInScriptStrings(
+  script: string,
+  from: string,
+  to: string,
+): { next: string; hit: boolean } {
+  const needle = from.replace(/\s+/g, ' ').trim();
+  if (!needle || !script) return { next: script, hit: false };
+  const pattern = new RegExp(escapeRegExp(needle), 'i');
+  let hit = false;
+  const next = script.replace(/(['"])((?:\\.|(?!\1)[^\\\r\n])*)\1/g, (full, quote: string, body: string) => {
+    if (hit) return full;
+    if (/^[.#/]|^https?:|^var\(/i.test(body.trim())) return full;
+    if (!pattern.test(body)) return full;
+    hit = true;
+    const safeTo = to
+      .replace(/\\/g, '\\\\')
+      .replace(/\r?\n/g, ' ')
+      .replace(new RegExp(escapeRegExp(quote), 'g'), `\\${quote}`);
+    return `${quote}${body.replace(pattern, safeTo)}${quote}`;
+  });
+  return { next, hit };
+}
+
+/**
+ * Count-ups and other numbers the script draws (`Math.round(40 * k) + "%"`): changes the number
+ * literal when it appears exactly once, and the unit string literal when the unit changes and that
+ * literal appears exactly once. Anything ambiguous is left alone (the note then escalates).
+ */
+function replaceNumberInScript(
+  script: string,
+  from: string,
+  to: string,
+): { next: string; hit: boolean } {
+  const miss = { next: script, hit: false };
+  const pf = parseCounterValue(from);
+  const pt = parseCounterValue(to);
+  if (!script || !pf || !pt) return miss;
+  const numRe = new RegExp(`(?<![\\w.$])${escapeRegExp(String(pf.value))}(?![\\w.])`, 'g');
+  if ([...script.matchAll(numRe)].length !== 1) return miss;
+  let next = script.replace(numRe, String(pt.value));
+  const swapLiteral = (oldText: string, newText: string): boolean => {
+    if (oldText === newText) return true;
+    if (!oldText) return false;
+    const litRe = new RegExp(`(['"])${escapeRegExp(oldText)}\\1`, 'g');
+    if ([...next.matchAll(litRe)].length !== 1) return false;
+    next = next.replace(litRe, (_m, q: string) => {
+      const safe = newText.replace(/\\/g, '\\\\').replace(new RegExp(escapeRegExp(q), 'g'), `\\${q}`);
+      return `${q}${safe}${q}`;
+    });
+    return true;
+  };
+  if (!swapLiteral(pf.suffix ?? '', pt.suffix ?? '')) return miss;
+  if (!swapLiteral(pf.prefix ?? '', pt.prefix ?? '')) return miss;
+  return { next, hit: true };
+}
+
+/** True when the script looks up (and so may rewrite) the leaf element showing `text`. */
+function scriptDrivesText(html: string, script: string, text: string): boolean {
+  if (!/\.(textContent|innerText|innerHTML)\s*=/.test(script)) return false;
+  const want = text.replace(/\s+/g, ' ').trim().toLowerCase();
+  for (const el of scanHtmlElements(html)) {
+    if (/<[a-zA-Z]/.test(el.inner)) continue;
+    if (stripTagsToText(el.inner).toLowerCase() !== want) continue;
+    const cls = /\bclass\s*=\s*["']([^"']+)["']/i.exec(el.openTag)?.[1]?.split(/\s+/) ?? [];
+    const id = /\bid\s*=\s*["']([^"']+)["']/i.exec(el.openTag)?.[1];
+    if (cls.some((c) => c && script.includes(`.${c}`))) return true;
+    if (id && (script.includes(`#${id}`) || script.includes(`'${id}'`) || script.includes(`"${id}"`))) return true;
+  }
+  return false;
+}
+
+function injectDisplayNone(openTag: string): string {
+  const hideDecl = 'display:none !important;visibility:hidden !important;';
+  if (/\bstyle\s*=\s*"/i.test(openTag)) {
+    return openTag.replace(/\bstyle\s*=\s*"([^"]*)"/i, (_m, cur: string) => {
+      const sep = cur.trim().endsWith(';') || cur.trim() === '' ? '' : ';';
+      return `style="${cur}${sep}${hideDecl}"`;
+    });
+  }
+  if (/\bstyle\s*=\s*'/i.test(openTag)) {
+    return openTag.replace(/\bstyle\s*=\s*'([^']*)'/i, (_m, cur: string) => {
+      const sep = cur.trim().endsWith(';') || cur.trim() === '' ? '' : ';';
+      return `style='${cur}${sep}${hideDecl}'`;
+    });
+  }
+  if (openTag.endsWith('/>')) {
+    return `${openTag.slice(0, -2)} style="${hideDecl}"/>`;
+  }
+  return `${openTag.slice(0, -1)} style="${hideDecl}">`;
+}
+
+/**
+ * Surgically hides ONLY the targeted HTML/SVG element (or its immediate pill wrapper whose entire
+ * visible text equals `targetText`) inside a `custom` scene while leaving the DOM node in place
+ * (so animation `script` selectors never throw `null`) and keeping the rest of the graphic intact.
+ */
+export function hideElementInHtml(
+  html: string,
+  targetText: string,
+): { next: string; hit: boolean } {
+  const needle = targetText.replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!needle) return { next: html, hit: false };
+
+  interface Candidate {
+    start: number;
+    end: number;
+    openTag: string;
+    inner: string;
+    closeTag: string;
+    exact: boolean;
+    len: number;
+  }
+  let best: Candidate | null = null;
+
+  for (const el of scanHtmlElements(html)) {
+    if (el.hiddenByAncestor || !TEXT_ELEMENT_TAGS.has(el.tag)) continue;
+    if (/<(section|article|main|svg|canvas|script|style)\b/i.test(el.inner)) continue;
+    const visible = stripTagsToText(el.inner).toLowerCase();
+    if (!visible || !visible.includes(needle)) continue;
+    // Refuse to hide huge outer wrappers that contain much more text than the targeted item.
+    if (visible.length > needle.length + 28) continue;
+    const exact = visible === needle;
+    const hasContainerChild = /<(section|article|main|header|footer|nav|ul|ol|table|svg|canvas)\b/i.test(
+      el.inner,
+    );
+    const cand: Candidate = {
+      start: el.start,
+      end: el.end,
+      openTag: el.openTag,
+      inner: el.inner,
+      closeTag: el.closeTag,
+      exact,
+      len: el.end - el.start,
+    };
+    if (
+      !best ||
+      (cand.exact && !best.exact) ||
+      (cand.exact && best.exact && !hasContainerChild && cand.len > best.len) ||
+      (!cand.exact && !best.exact && cand.len < best.len)
+    ) {
+      best = cand;
+    }
+  }
+
+  if (!best && /\d/.test(needle)) {
+    // A count-up drawn by the script: the HTML holds its first frame ("0%"), the screen showed "40%".
+    const shape = new RegExp(
+      `^${needle
+        .split(/\d+(?:[.,]\d+)*/)
+        .map((part) => escapeRegExp(part))
+        .join('\\d+(?:[.,]\\d+)*')}$`,
+    );
+    const matches = scanHtmlElements(html).filter((el) => {
+      if (el.hiddenByAncestor || !TEXT_ELEMENT_TAGS.has(el.tag)) return false;
+      if (/<[a-zA-Z]/.test(el.inner)) return false;
+      return shape.test(stripTagsToText(el.inner).toLowerCase());
+    });
+    if (matches.length === 1) {
+      const m = matches[0]!;
+      best = {
+        start: m.start,
+        end: m.end,
+        openTag: m.openTag,
+        inner: m.inner,
+        closeTag: m.closeTag,
+        exact: false,
+        len: m.end - m.start,
+      };
+    }
+  }
+  if (!best) return { next: html, hit: false };
+  const patchedOpen = injectDisplayNone(best.openTag);
+  const next =
+    html.slice(0, best.start) +
+    patchedOpen +
+    best.inner +
+    best.closeTag +
+    html.slice(best.end);
+  return { next, hit: true };
+}
+
+export function extractSceneTexts(content: unknown): string[] {
+  if (content && typeof content === 'object') {
+    const tpl = (content as { template?: unknown }).template;
+    if (tpl === 'custom' && typeof (content as { html?: unknown }).html === 'string') {
+      const c = content as { html: string; script?: string; title?: string };
+      const fromHtml = extractCustomHtmlTexts(
+        c.html,
+        typeof c.script === 'string' ? c.script : '',
+      );
+      if (fromHtml.length > 0) return fromHtml;
+      return typeof c.title === 'string' && c.title.trim() ? [c.title.trim().slice(0, 120)] : [];
+    }
+  }
+  const out: string[] = [];
+  const push = (raw: string) => {
+    const t = raw.trim().slice(0, 120);
+    if (t && out.length < 12 && !out.includes(t)) out.push(t);
+  };
+  if (content && typeof content === 'object') {
+    const c = content as Record<string, unknown>;
+    if (c.template === 'counter' && typeof c.value === 'number' && Number.isFinite(c.value)) {
+      const formatted = `${typeof c.prefix === 'string' ? c.prefix : ''}${c.value}${typeof c.suffix === 'string' ? c.suffix : ''}`.trim();
+      if (formatted) push(formatted);
+    } else if (c.template === 'chart' && Array.isArray(c.points)) {
+      if (typeof c.title === 'string') push(c.title);
+      const unit = typeof c.unit === 'string' ? c.unit : '';
+      for (const pt of c.points) {
+        if (pt && typeof pt === 'object') {
+          const p = pt as { label?: unknown; value?: unknown };
+          if (typeof p.label === 'string' && typeof p.value === 'number') {
+            push(`${p.label}: ${p.value}${unit}`);
+          }
+        }
+      }
+      return out;
+    }
+  }
   const walk = (v: unknown, depth: number) => {
     if (out.length >= 12 || depth > 3) return;
     if (typeof v === 'string') {
-      const t = v.trim();
-      if (t && !out.includes(t)) out.push(t.slice(0, 120));
+      push(v);
     } else if (Array.isArray(v)) {
       for (const x of v) walk(x, depth + 1);
     } else if (v && typeof v === 'object') {
@@ -262,6 +827,7 @@ export function reelNoteLocalInput(
   p: {
     noteText: string;
     parts?: readonly ('graphic' | 'speaker' | 'caption' | 'tag' | 'hook')[] | undefined;
+    circledTexts?: readonly string[] | undefined;
     caption?: string | undefined;
     hook?: string | undefined;
     image?: string | undefined;
@@ -272,6 +838,10 @@ export function reelNoteLocalInput(
     scene.content.template === 'counter' && typeof scene.content.value === 'number'
       ? scene.content.value
       : undefined;
+  const circledTexts = p.circledTexts
+    ?.map((t) => t.trim().slice(0, 80))
+    .filter((t) => t.length > 0)
+    .slice(0, 6);
   return ReelNoteLocalInputSchema.parse({
     look: ctx.look,
     noteText: p.noteText.slice(0, 300),
@@ -282,6 +852,7 @@ export function reelNoteLocalInput(
     sceneTexts: extractSceneTexts(scene.content),
     ...(value !== undefined ? { sceneValue: value } : {}),
     ...(p.parts?.length ? { circledParts: p.parts.slice(0, 5) } : {}),
+    ...(circledTexts?.length ? { circledTexts } : {}),
     ...(p.caption ? { caption: p.caption.slice(0, 120) } : {}),
     ...(p.hook !== undefined ? { hook: p.hook.slice(0, 80) } : {}),
     ...(p.image && p.image.length >= 16 ? { image: p.image } : {}),
@@ -931,17 +1502,373 @@ export interface AppliedLocalReelNote {
   message: string;
 }
 
-const CUSTOM_CONTENT_FIELDS = new Set<ReelNoteLocalField>([
-  'title',
-  'kicker',
-  'sub',
-  'value',
-  'replace',
-  'add_item',
-  'remove_item',
-  'icon',
-  'style',
+const CUSTOM_UNSUPPORTED_FIELDS = new Set<ReelNoteLocalField>(['add_item', 'icon', 'style']);
+
+const WHOLE_GRAPHIC_TARGETS = new Set([
+  '',
+  'graphic',
+  'all',
+  'scene',
+  'card',
+  'overlay',
+  'everything',
+  'whole',
+  'whole graphic',
+  'entire graphic',
+  'this graphic',
+  'the graphic',
 ]);
+
+const GENERIC_HEADLINE_RE = /^(headline|title|heading|header|main\s+title|main\s+text|label)$/i;
+const GENERIC_STAT_RE = /^(stat|number|metric|value|counter|figure|percent|percentage)$/i;
+
+const TITLE_MAX_BY_TEMPLATE: Readonly<Record<string, number>> = {
+  headline: 60,
+  counter: 36,
+  punch: 28,
+  cta: 16,
+  list: 40,
+  progress: 40,
+  terminal: 40,
+  chart: 40,
+  flow: 40,
+  logo: 40,
+  browser: 40,
+  custom: 60,
+};
+
+function splitReplacementPairs(rawFrom: string, rawTo: string): [string, string][] {
+  if (rawFrom.includes('||') || rawTo.includes('||')) {
+    const fParts = rawFrom.split(/\s*\|\|\s*/).map((s) => s.trim());
+    const tParts = rawTo.split(/\s*\|\|\s*/).map((s) => s.trim());
+    const n = Math.min(fParts.length, tParts.length);
+    const out: [string, string][] = [];
+    for (let i = 0; i < n; i++) {
+      if (fParts[i]) out.push([fParts[i]!, tParts[i] ?? '']);
+    }
+    if (out.length > 0) return out;
+  }
+  if (rawFrom.includes('|') && rawTo.includes('|')) {
+    const fParts = rawFrom.split(/\s*\|\s*/).map((s) => s.trim());
+    const tParts = rawTo.split(/\s*\|\s*/).map((s) => s.trim());
+    if (fParts.length >= 2 && fParts.length === tParts.length) {
+      return fParts.map((f, i) => [f, tParts[i] ?? ''] as [string, string]).filter(([f]) => f.length > 0);
+    }
+  }
+  return rawFrom ? [[rawFrom, rawTo]] : [];
+}
+
+function firstHeadingInHtml(html: string): string | null {
+  const m = /<h[1-3]\b[^>]*>([\s\S]*?)<\/h[1-3]>/i.exec(html);
+  if (!m?.[1]) return null;
+  const text = stripTagsToText(m[1]);
+  return text || null;
+}
+
+function firstNumericVisibleText(texts: readonly string[]): string | null {
+  return texts.find((t) => /\d/.test(t)) ?? null;
+}
+
+function replaceFirstNumberInObject(
+  obj: unknown,
+  to: string,
+  depth = 0,
+): { next: unknown; hit: boolean } {
+  if (depth > 4) return { next: obj, hit: false };
+  const numTokenRe = /[+-]?[$€£]?\d[\d.,]*\s*(?:%|ms|s|x|k|m|b|\+)?/i;
+  if (typeof obj === 'string') {
+    if (!numTokenRe.test(obj)) return { next: obj, hit: false };
+    return { next: obj.replace(numTokenRe, to).replace(/\s{2,}/g, ' ').trim(), hit: true };
+  }
+  if (Array.isArray(obj)) {
+    let hit = false;
+    const next = obj.map((item) => {
+      if (hit) return item;
+      const r = replaceFirstNumberInObject(item, to, depth + 1);
+      if (r.hit) hit = true;
+      return r.next;
+    });
+    return { next, hit };
+  }
+  if (obj && typeof obj === 'object') {
+    let hit = false;
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(obj)) {
+      if (SKIP_KEYS.has(k) || hit) {
+        out[k] = v;
+        continue;
+      }
+      const r = replaceFirstNumberInObject(v, to, depth + 1);
+      if (r.hit) hit = true;
+      out[k] = r.next;
+    }
+    return { next: out, hit };
+  }
+  return { next: obj, hit: false };
+}
+
+function applyCounterValuePatch(
+  content: Record<string, unknown>,
+  rawTo: string,
+): { next: Record<string, unknown>; changed: boolean } {
+  const parsedVal = parseCounterValue(rawTo);
+  if (!parsedVal) return { next: content, changed: false };
+  const next: Record<string, unknown> = {
+    ...content,
+    value: parsedVal.value,
+    decimals: Number.isInteger(parsedVal.value) ? 0 : 1,
+  };
+  if (parsedVal.prefix !== undefined) {
+    next.prefix = parsedVal.prefix;
+    if (parsedVal.suffix === undefined) next.suffix = '';
+  }
+  if (parsedVal.suffix !== undefined) {
+    next.suffix = parsedVal.suffix;
+    if (parsedVal.prefix === undefined) next.prefix = '';
+  }
+  const changed =
+    next.value !== content.value ||
+    next.prefix !== content.prefix ||
+    next.suffix !== content.suffix ||
+    next.decimals !== content.decimals;
+  return { next, changed };
+}
+
+function applyCustomTextEdit(
+  content: Extract<ReelScene['content'], { template: 'custom' }>,
+  field: ReelNoteLocalField,
+  from: string,
+  to: string,
+  circledTexts: readonly string[] | undefined,
+): { next: Record<string, unknown>; changed: boolean } {
+  let html = content.html;
+  let script = content.script;
+  let title = content.title;
+  let changed = false;
+
+  const visibleTexts = extractCustomHtmlTexts(html, script);
+
+  const patchOne = (rawTarget: string, replacement: string): boolean => {
+    const target = rawTarget.trim();
+    if (!target) return false;
+    let resolved = target;
+    if (GENERIC_HEADLINE_RE.test(target)) {
+      resolved =
+        firstHeadingInHtml(html) ??
+        circledTexts?.find((t) => !/\d/.test(t)) ??
+        visibleTexts[0] ??
+        title;
+    } else if (GENERIC_STAT_RE.test(target)) {
+      resolved =
+        (circledTexts ? firstNumericVisibleText(circledTexts) : null) ??
+        firstNumericVisibleText(visibleTexts) ??
+        target;
+    }
+
+    // Numbers the script draws (count-ups) live in the script, not in the HTML's first frame.
+    const numeric = /\d/.test(resolved) && parseCounterValue(replacement) !== null;
+    if (numeric) {
+      const rNum = replaceNumberInScript(script, resolved, replacement);
+      if (rNum.hit && rNum.next.length <= 24_000) {
+        script = rNum.next;
+        return true;
+      }
+    }
+    const rHtml = replaceTextInHtml(html, resolved, replacement, script);
+    // Editing a placeholder the script overwrites every frame would change nothing on screen.
+    if (rHtml.hit && numeric && scriptDrivesText(html, script, resolved)) return false;
+    if (rHtml.hit && rHtml.next.length <= 24_000) {
+      html = rHtml.next;
+      if (title.toLowerCase() === resolved.toLowerCase() && replacement.trim()) {
+        title = fit(replacement, 60, title);
+      }
+      return true;
+    }
+    const rScript = replaceTextInScriptStrings(script, resolved, replacement);
+    if (rScript.hit && rScript.next.length <= 24_000) {
+      script = rScript.next;
+      if (title.toLowerCase() === resolved.toLowerCase() && replacement.trim()) {
+        title = fit(replacement, 60, title);
+      }
+      return true;
+    }
+    return false;
+  };
+
+  if (field === 'replace') {
+    const pairs = splitReplacementPairs(from, to);
+    let applied = 0;
+    for (const [f, t] of pairs) {
+      if (patchOne(f, t)) applied += 1;
+    }
+    // Every pair or none: a note that half-lands while saying "Updated" is worse than an escalation.
+    if (pairs.length === 0 || applied < pairs.length) {
+      return { next: { ...content }, changed: false };
+    }
+    changed = true;
+  } else if (field === 'title' && to) {
+    const target = from || firstHeadingInHtml(html) || circledTexts?.[0] || visibleTexts[0] || '';
+    if (target && patchOne(target, to)) {
+      title = fit(to, 60, title);
+      changed = true;
+    }
+  } else if ((field === 'kicker' || field === 'sub') && to !== undefined) {
+    const target = from || circledTexts?.[0] || visibleTexts[1] || '';
+    if (target) {
+      if (to === '') {
+        const hidden = hideElementInHtml(html, target);
+        if (hidden.hit && hidden.next.length <= 24_000) {
+          html = hidden.next;
+          changed = true;
+        }
+      } else if (patchOne(target, to)) {
+        changed = true;
+      }
+    }
+  } else if (field === 'value' && to) {
+    const target =
+      from ||
+      (circledTexts ? firstNumericVisibleText(circledTexts) : null) ||
+      firstNumericVisibleText(visibleTexts) ||
+      '';
+    if (target && patchOne(target, to)) {
+      changed = true;
+    }
+  } else if (field === 'remove_item') {
+    const rawTargets = (from || to || circledTexts?.[0] || '')
+      .split(/\s*\|\|\s*/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const t of rawTargets) {
+      const hidden = hideElementInHtml(html, t);
+      if (hidden.hit && hidden.next.length <= 24_000) {
+        html = hidden.next;
+        changed = true;
+      }
+    }
+  }
+
+  return {
+    next: { ...content, title, html, script },
+    changed,
+  };
+}
+
+const normText = (t: string) => t.replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** The note names the whole graphic ("remove the graphic", "delete everything"). */
+const EXPLICIT_WHOLE_RE =
+  /\b(whole|entire|everything|all of it|graphic|overlay|scene|card|panel|animation|chart|counter)\b/i;
+
+/**
+ * True when the circled texts cover every visible text of the scene (the user circled the whole
+ * graphic), false when they are a strict part of it (one badge, a kicker, a bullet).
+ */
+export function circledCoversScene(scene: ReelScene, circled: readonly string[]): boolean {
+  const c = circled.map(normText).filter(Boolean);
+  if (c.length === 0) return true;
+  const texts = extractSceneTexts(scene.content)
+    .map(normText)
+    .filter((t) => t.length > 1);
+  if (texts.length === 0) return true;
+  return texts.every((t) => c.some((x) => x.includes(t) || t.includes(x)));
+}
+
+/**
+ * Removes only the named sub-elements: the tag, the hook, an optional text field or a list item
+ * on a built-in template, or a hidden element in a custom scene's HTML. Returns null when none of
+ * the targets could be removed. Partial hits are kept (the rest of the graphic stays intact).
+ */
+function trySurgicalRemove(
+  scene: ReelScene,
+  targetRaw: string,
+  opts: { hook?: string | undefined },
+): { scene: ReelScene; hook?: null; removed: string[] } | null {
+  const targets = targetRaw
+    .split(/\s*\|\|\s*/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0 && !WHOLE_GRAPHIC_TARGETS.has(s.toLowerCase()))
+    .slice(0, 4);
+  if (targets.length === 0) return null;
+
+  let working = scene;
+  let hook: null | undefined;
+  const removed: string[] = [];
+  const optionalTextKeys = [
+    'kicker',
+    'top',
+    'accent',
+    'sub',
+    'suffix',
+    'body',
+    'button',
+    'doneTitle',
+    'by',
+    'author',
+  ] as const;
+
+  for (const target of targets) {
+    const lower = normText(target);
+    if (working.tag && normText(working.tag) === lower) {
+      const rest = { ...working };
+      delete rest.tag;
+      const parsed = ReelSceneSchema.safeParse(rest);
+      if (parsed.success) {
+        working = parsed.data;
+        removed.push(target);
+        continue;
+      }
+    }
+    if (opts.hook !== undefined && hook === undefined && normText(opts.hook) === lower) {
+      hook = null;
+      removed.push(target);
+      continue;
+    }
+    if (working.content.template === 'custom') {
+      const hidden = hideElementInHtml(working.content.html, target);
+      if (hidden.hit && hidden.next.length <= 24_000) {
+        const parsed = ReelSceneSchema.safeParse({
+          ...working,
+          content: { ...working.content, html: hidden.next },
+        });
+        if (parsed.success) {
+          working = parsed.data;
+          removed.push(target);
+        }
+      }
+      continue;
+    }
+    const content: Record<string, unknown> = { ...(working.content as Record<string, unknown>) };
+    const matchedKey = optionalTextKeys.find((k) => {
+      const val = content[k];
+      if (typeof val !== 'string' || !val.trim()) return false;
+      const vl = normText(val);
+      return vl === lower || (lower.length >= 3 && vl.includes(lower));
+    });
+    if (matchedKey) {
+      delete content[matchedKey];
+      const parsed = ReelSceneSchema.safeParse({ ...working, content });
+      if (parsed.success) {
+        working = parsed.data;
+        removed.push(target);
+        continue;
+      }
+    }
+    const itemRemoved = applyRemoveItem(working, target);
+    if (itemRemoved) {
+      const parsed = ReelSceneSchema.safeParse({ ...working, content: itemRemoved });
+      if (parsed.success) {
+        working = parsed.data;
+        removed.push(target);
+      }
+    }
+  }
+  if (removed.length === 0) return null;
+  return { scene: working, ...(hook === null ? { hook: null } : {}), removed };
+}
+
+const removedMessage = (removed: readonly string[]) =>
+  `Removed ${removed.map((r) => `"${r.slice(0, 28)}"`).join(' and ')}`.slice(0, 140);
 
 function clearedSpeakerScene(scene: ReelScene): ReelScene | null {
   if (scene.content.template === 'none' && scene.layout === 'speaker') return null;
@@ -965,7 +1892,12 @@ function clearedSpeakerScene(scene: ReelScene): ReelScene | null {
 export function applyReelNoteLocal(
   ctx: ReelNoteContext,
   out: ReelNoteLocalOutput,
-  opts: { hook?: string | undefined } = {},
+  opts: {
+    hook?: string | undefined;
+    circledTexts?: readonly string[] | undefined;
+    /** The user's note: tells "remove this" (the circled part) from "remove the graphic". */
+    noteText?: string | undefined;
+  } = {},
 ): AppliedLocalReelNote {
   const msg = out.message.trim() || 'Updated on-device';
   if (out.action === 'escalate') {
@@ -977,7 +1909,7 @@ export function applyReelNoteLocal(
   const to = out.to?.trim() ?? '';
   const from = out.from?.trim() ?? '';
 
-  // 1. Explicit removal (`field: 'remove'`): works on every template, including custom graphics.
+  // 1. Explicit removal (`field: 'remove'`): surgical sub-element removal first, whole graphic only when asked.
   if (out.field === 'remove') {
     const target = to.toLowerCase();
     if (target === 'tag') {
@@ -1025,8 +1957,26 @@ export function applyReelNoteLocal(
       return { changed: false, escalate: true, scene: ctx.scene, captions: [], message: msg };
     }
     if (target === 'kicker' || target === 'sub') {
+      if (nextScene.content.template === 'custom') {
+        const customRes = applyCustomTextEdit(
+          nextScene.content,
+          target,
+          from,
+          '',
+          opts.circledTexts,
+        );
+        if (customRes.changed) {
+          const parsed = ReelSceneSchema.safeParse({ ...nextScene, content: customRes.next });
+          if (parsed.success) {
+            return { changed: true, escalate: false, scene: parsed.data, captions: [], message: msg };
+          }
+        }
+        return { changed: false, escalate: true, scene: ctx.scene, captions: [], message: msg };
+      }
       const keys =
-        target === 'kicker' ? (['kicker', 'top', 'accent'] as const) : (['sub', 'suffix', 'body', 'button', 'doneTitle'] as const);
+        target === 'kicker'
+          ? (['kicker', 'top', 'accent'] as const)
+          : (['sub', 'suffix', 'body', 'button', 'doneTitle'] as const);
       const nextContent: Record<string, unknown> = { ...(nextScene.content as Record<string, unknown>) };
       const key = keys.find((k) => k in nextContent && nextContent[k]);
       if (key) {
@@ -1038,6 +1988,63 @@ export function applyReelNoteLocal(
       }
       return { changed: false, escalate: true, scene: ctx.scene, captions: [], message: msg };
     }
+
+    // Surgical sub-element removal when a specific text/item was named or uniquely circled.
+    const explicitSpecific =
+      from && !WHOLE_GRAPHIC_TARGETS.has(from.toLowerCase())
+        ? from
+        : to && !WHOLE_GRAPHIC_TARGETS.has(target)
+          ? to
+          : '';
+    if (explicitSpecific) {
+      const surgical = trySurgicalRemove(nextScene, explicitSpecific, { hook: opts.hook });
+      if (surgical) {
+        return {
+          changed: true,
+          escalate: false,
+          scene: surgical.scene,
+          ...(surgical.hook !== undefined ? { hook: surgical.hook } : {}),
+          captions: [],
+          message: removedMessage(surgical.removed),
+        };
+      }
+      // Never nuke the entire slot graphic when the user asked to remove one specific item.
+      return {
+        changed: false,
+        escalate: true,
+        scene: ctx.scene,
+        captions: [],
+        message: `Couldn't find "${explicitSpecific.slice(0, 40)}" to remove on-device.`,
+      };
+    }
+
+    // The model (or the note) asked for the whole graphic. When the circle holds only part of the
+    // graphic and the note doesn't name the whole thing ("remove this" on one badge), remove just
+    // the circled part; if that can't be done, escalate instead of clearing the scene.
+    const circled = (opts.circledTexts ?? []).map((t) => t.trim()).filter(Boolean);
+    const explicitWhole =
+      opts.noteText !== undefined ? EXPLICIT_WHOLE_RE.test(opts.noteText) : target === 'graphic';
+    if (circled.length > 0 && !explicitWhole && !circledCoversScene(nextScene, circled)) {
+      const surgical = trySurgicalRemove(nextScene, circled.join(' || '), { hook: opts.hook });
+      if (surgical) {
+        return {
+          changed: true,
+          escalate: false,
+          scene: surgical.scene,
+          ...(surgical.hook !== undefined ? { hook: surgical.hook } : {}),
+          captions: [],
+          message: removedMessage(surgical.removed),
+        };
+      }
+      return {
+        changed: false,
+        escalate: true,
+        scene: ctx.scene,
+        captions: [],
+        message: `Couldn't remove just "${circled[0]!.slice(0, 40)}" on-device.`,
+      };
+    }
+
     const cleared = clearedSpeakerScene(nextScene);
     if (cleared) {
       return { changed: true, escalate: false, scene: cleared, captions: [], message: msg };
@@ -1085,11 +2092,12 @@ export function applyReelNoteLocal(
     }
   }
 
-  // Custom scenes hold arbitrary HTML/CSS/JS; escalate code content edits rather than mutating code.
+  // Custom scenes support bg, layout, tag, hook, caption, swap, surgical remove, and HTML text/stat edits.
+  // Only structural custom code operations (adding new DOM items, swapping Lucide icons, template style toggles) escalate.
   if (
     ctx.scene.content.template === 'custom' &&
     out.field !== undefined &&
-    CUSTOM_CONTENT_FIELDS.has(out.field)
+    CUSTOM_UNSUPPORTED_FIELDS.has(out.field)
   ) {
     return { changed: false, escalate: true, scene: ctx.scene, captions: [], message: msg };
   }
@@ -1126,6 +2134,9 @@ export function applyReelNoteLocal(
     changed = true;
   }
 
+  // What the field itself must change (bg and layout alone don't count for a text edit).
+  const beforeField = { content: JSON.stringify(nextScene.content), tag: nextScene.tag };
+
   // 5. Corner tag (empty string removes it).
   if (out.field === 'tag' && out.to !== undefined) {
     if (to === '' && nextScene.tag) {
@@ -1139,24 +2150,49 @@ export function applyReelNoteLocal(
     }
   }
 
-  // 6. Template content edits.
+  // 6. Template content edits (including surgical HTML/script edits on `custom` scenes).
   let nextContent: Record<string, unknown> = {
     ...(nextScene.content as Record<string, unknown>),
   };
 
-  if (out.field === 'title' && to) {
+  if (
+    nextScene.content.template === 'custom' &&
+    out.field &&
+    (out.field === 'replace' ||
+      out.field === 'title' ||
+      out.field === 'kicker' ||
+      out.field === 'sub' ||
+      out.field === 'value' ||
+      out.field === 'remove_item')
+  ) {
+    const customEdit = applyCustomTextEdit(
+      nextScene.content,
+      out.field,
+      from,
+      to,
+      opts.circledTexts,
+    );
+    if (customEdit.changed) {
+      nextContent = customEdit.next;
+      changed = true;
+    }
+  } else if (out.field === 'title' && to) {
     const key = (['title', 'headline', 'text', 'keyword', 'label', 'name'] as const).find(
       (k) => k in nextContent,
     );
-    if (key && nextContent[key] !== to) {
-      nextContent = { ...nextContent, [key]: to };
+    const maxLen = TITLE_MAX_BY_TEMPLATE[nextScene.content.template] ?? 60;
+    const fitted = fit(to, maxLen);
+    if (key && fitted && nextContent[key] !== fitted) {
+      nextContent = { ...nextContent, [key]: fitted };
       changed = true;
     } else if (
       (nextScene.content.template === 'statement' || nextScene.content.template === 'quote') &&
       nextScene.content.lines.length > 0
     ) {
-      const maxLen = nextScene.content.template === 'statement' ? 22 : 60;
-      const lines = nextScene.content.lines.map((l, i) => (i === 0 ? { ...l, text: fit(to, maxLen, l.text) } : l));
+      const lineMax = nextScene.content.template === 'statement' ? 22 : 60;
+      const lines = nextScene.content.lines.map((l, i) =>
+        i === 0 ? { ...l, text: fit(to, lineMax, l.text) } : l,
+      );
       if (lines[0]!.text !== nextScene.content.lines[0]!.text) {
         nextContent = { ...nextContent, lines };
         changed = true;
@@ -1169,9 +2205,13 @@ export function applyReelNoteLocal(
       delete copy[key];
       nextContent = copy;
       changed = true;
-    } else if (to && key && nextContent[key] !== to) {
-      nextContent = { ...nextContent, [key]: to };
-      changed = true;
+    } else if (to && key) {
+      const maxLen = key === 'verb' ? 14 : key === 'top' ? 28 : 36;
+      const fitted = fit(to, maxLen);
+      if (fitted && nextContent[key] !== fitted) {
+        nextContent = { ...nextContent, [key]: fitted };
+        changed = true;
+      }
     } else if (
       to &&
       (nextScene.content.template === 'headline' ||
@@ -1180,7 +2220,8 @@ export function applyReelNoteLocal(
         nextScene.content.template === 'counter' ||
         nextScene.content.template === 'image')
     ) {
-      nextContent = { ...nextContent, kicker: fit(to, 40) };
+      const maxLen = nextScene.content.template === 'counter' ? 36 : 40;
+      nextContent = { ...nextContent, kicker: fit(to, maxLen) };
       changed = true;
     } else if (to && nextScene.content.template === 'punch') {
       nextContent = { ...nextContent, top: fit(to, 28) };
@@ -1195,9 +2236,13 @@ export function applyReelNoteLocal(
       delete copy[key];
       nextContent = copy;
       changed = true;
-    } else if (to && key && nextContent[key] !== to) {
-      nextContent = { ...nextContent, [key]: to };
-      changed = true;
+    } else if (to && key) {
+      const maxLen = key === 'suffix' ? 8 : key === 'doneTitle' ? 40 : 80;
+      const fitted = fit(to, maxLen);
+      if (fitted && nextContent[key] !== fitted) {
+        nextContent = { ...nextContent, [key]: fitted };
+        changed = true;
+      }
     } else if (
       to &&
       (nextScene.content.template === 'headline' ||
@@ -1210,23 +2255,10 @@ export function applyReelNoteLocal(
     }
   } else if (out.field === 'value' && to) {
     if (nextScene.content.template === 'counter') {
-      const parsedVal = parseCounterValue(to);
-      if (parsedVal) {
-        const next: Record<string, unknown> = {
-          ...nextContent,
-          value: parsedVal.value,
-          decimals: Number.isInteger(parsedVal.value) ? 0 : 1,
-        };
-        if (parsedVal.prefix !== undefined) next.prefix = parsedVal.prefix;
-        if (parsedVal.suffix !== undefined) next.suffix = parsedVal.suffix;
-        if (
-          next.value !== nextContent.value ||
-          next.prefix !== nextContent.prefix ||
-          next.suffix !== nextContent.suffix
-        ) {
-          nextContent = next;
-          changed = true;
-        }
+      const patched = applyCounterValuePatch(nextContent, to);
+      if (patched.changed) {
+        nextContent = patched.next;
+        changed = true;
       }
     } else if (nextScene.content.template === 'clip') {
       const lower = to.toLowerCase();
@@ -1259,10 +2291,85 @@ export function applyReelNoteLocal(
       }
     }
   } else if (out.field === 'replace' && from && out.to !== undefined) {
-    const r = replaceTextInObject(nextContent, from, to);
-    if (r.hit && r.next && typeof r.next === 'object') {
-      nextContent = r.next as Record<string, unknown>;
+    const pairs = splitReplacementPairs(from, to);
+    let applied = 0;
+    for (const [f, t] of pairs) {
+      if (nextContent.template === 'counter') {
+        const c = nextContent as { value: number; prefix?: string; suffix?: string; label: string };
+        const formatted = `${c.prefix ?? ''}${c.value}${c.suffix ?? ''}`.trim().toLowerCase();
+        const plain = `${c.value}${c.suffix ?? ''}`.trim().toLowerCase();
+        const fLower = f.toLowerCase();
+        const parsedFrom = parseCounterValue(f);
+        const isCounterStatTarget =
+          fLower === formatted ||
+          fLower === plain ||
+          fLower === String(c.value) ||
+          GENERIC_STAT_RE.test(f) ||
+          (parsedFrom !== null && parsedFrom.value === c.value);
+        if (isCounterStatTarget && parseCounterValue(t)) {
+          const patched = applyCounterValuePatch(nextContent, t);
+          nextContent = patched.next;
+          applied += 1;
+          continue;
+        }
+        if (GENERIC_HEADLINE_RE.test(f) && t) {
+          const fitted = fit(t, 36);
+          if (fitted) {
+            nextContent = { ...nextContent, label: fitted };
+            applied += 1;
+          }
+          continue;
+        }
+      }
+
+      if (nextContent.template === 'chart' && Array.isArray(nextContent.points)) {
+        const pts = nextContent.points as { label: string; value: number }[];
+        const parsedVal = parseCounterValue(t);
+        const idx = matchItemIndex(pts, f, (p) => p.label);
+        if (idx >= 0 && parsedVal) {
+          nextContent = {
+            ...nextContent,
+            points: pts.map((p, i) => (i === idx ? { ...p, value: parsedVal.value } : p)),
+          };
+          applied += 1;
+          continue;
+        }
+      }
+
+      // Generic targets first ("headline || stat"): a literal search for the word "headline"
+      // would otherwise rewrite a title that merely contains it.
+      if (GENERIC_HEADLINE_RE.test(f) && t) {
+        const key = (['title', 'headline', 'text', 'keyword', 'label', 'name'] as const).find(
+          (k) => k in nextContent,
+        );
+        const maxLen = TITLE_MAX_BY_TEMPLATE[String(nextContent.template)] ?? 60;
+        const fitted = fit(t, maxLen);
+        if (key && fitted) {
+          nextContent = { ...nextContent, [key]: fitted };
+          applied += 1;
+          continue;
+        }
+      }
+      if (GENERIC_STAT_RE.test(f) && t) {
+        const rNum = replaceFirstNumberInObject(nextContent, t);
+        if (rNum.hit && rNum.next && typeof rNum.next === 'object') {
+          nextContent = rNum.next as Record<string, unknown>;
+          applied += 1;
+          continue;
+        }
+      }
+
+      const r = replaceTextInObject(nextContent, f, t);
+      if (r.hit && r.next && typeof r.next === 'object') {
+        nextContent = r.next as Record<string, unknown>;
+        applied += 1;
+      }
+    }
+    // Every pair or none (no silent half edits); the deterministic net or the cloud gets a turn.
+    if (pairs.length > 0 && applied === pairs.length) {
       changed = true;
+    } else {
+      return { changed: false, escalate: true, scene: ctx.scene, captions: [], message: msg };
     }
   } else if (out.field === 'add_item' && to) {
     const added = applyAddItem(nextScene, to);
@@ -1290,6 +2397,7 @@ export function applyReelNoteLocal(
     }
   }
 
+  const contentChanged = JSON.stringify(nextContent) !== beforeField.content;
   nextScene = { ...nextScene, content: nextContent as ReelScene['content'] };
   const parsed = ReelSceneSchema.safeParse(nextScene);
   if (!parsed.success) {
@@ -1318,6 +2426,17 @@ export function applyReelNoteLocal(
     }
   }
 
+  // A named field that changed nothing means the edit didn't land: never report a half edit
+  // (e.g. only the background) as done.
+  const fieldLanded =
+    contentChanged ||
+    nextScene.tag !== beforeField.tag ||
+    nextHook !== undefined ||
+    captions.length > 0;
+  if (out.field !== undefined && out.field !== 'bg' && out.field !== 'layout' && !fieldLanded) {
+    return { changed: false, escalate: true, scene: ctx.scene, captions: [], message: msg };
+  }
+
   return {
     changed,
     escalate: !changed,
@@ -1329,9 +2448,9 @@ export function applyReelNoteLocal(
 }
 
 /**
- * Deterministic safety net for unambiguous single-intent frame notes (remove/hide graphic,
- * remove tag/hook/kicker/sub/strike, switch background or layout, template-native toggles, and
- * text-preserving swaps) when Gemini Nano conservatively returns `escalate` or throws.
+ * Deterministic safety net for unambiguous single-intent frame notes (surgical or whole-graphic
+ * removal, remove tag/hook/kicker/sub/strike, switch background or layout, template-native
+ * toggles, and text-preserving swaps) when Gemini Nano conservatively returns `escalate` or throws.
  * Every result is validated through `applyReelNoteLocal`.
  */
 export function tryDeterministicReelNote(
@@ -1340,6 +2459,7 @@ export function tryDeterministicReelNote(
   opts: {
     hook?: string | undefined;
     parts?: readonly ('graphic' | 'speaker' | 'caption' | 'tag' | 'hook')[] | undefined;
+    circledTexts?: readonly string[] | undefined;
   } = {},
 ): AppliedLocalReelNote | null {
   const raw = noteText.trim();
@@ -1347,7 +2467,11 @@ export function tryDeterministicReelNote(
   if (!lower) return null;
 
   const attempt = (out: ReelNoteLocalOutput): AppliedLocalReelNote | null => {
-    const res = applyReelNoteLocal(ctx, out, { hook: opts.hook });
+    const res = applyReelNoteLocal(ctx, out, {
+      hook: opts.hook,
+      circledTexts: opts.circledTexts,
+      noteText: raw,
+    });
     return res.changed && !res.escalate ? res : null;
   };
 
@@ -1371,12 +2495,22 @@ export function tryDeterministicReelNote(
     return attempt({ action: 'edit', field: 'remove', to: 'icon', message: 'Removed the icon' });
   }
 
-  // Generic remove/hide graphic: "remove this", "delete it", "hide graphic", "just show me", "no graphic".
+  // Explicit whole-graphic removal: "remove graphic", "delete the whole card", "just show me", "no graphic".
   if (
-    /^(remove|delete|hide|clear|drop|get rid of)(\s+(this|it|the|that))?(\s+(graphic|overlay|card|scene|counter|box|visual|element|panel|animation|chart))?$/.test(
+    /^(remove|delete|hide|clear|drop|get rid of)\s+(the\s+|this\s+|that\s+)?(whole\s+|entire\s+)?(graphic|overlay|card|scene|counter|panel|animation|chart)$/.test(
       lower,
     ) ||
     /^(just\s+show\s+me|speaker\s+only|no\s+graphic|hide\s+graphic|show\s+only\s+me|only\s+speaker)$/.test(
+      lower,
+    )
+  ) {
+    return attempt({ action: 'edit', field: 'remove', to: 'graphic', message: 'Removed the graphic' });
+  }
+
+  // Deictic removal ("remove this", "delete it", "hide this", "remove this badge/text/label"):
+  // surgically removes ONLY the circled sub-item first when circledTexts are known!
+  if (
+    /^(remove|delete|hide|clear|drop|get rid of)(\s+(this|it|that))?(\s+(text|label|badge|item|bullet|line|element|box|visual|part))?$/.test(
       lower,
     )
   ) {
@@ -1387,7 +2521,44 @@ export function tryDeterministicReelNote(
     if (primary === 'hook' && opts.hook !== undefined) {
       return attempt({ action: 'edit', field: 'remove', to: 'hook', message: 'Removed the hook' });
     }
-    return attempt({ action: 'edit', field: 'remove', to: 'graphic', message: 'Removed the graphic' });
+    const circled = (opts.circledTexts ?? []).map((t) => t.trim()).filter(Boolean);
+    // Part of the graphic circled: remove only that part, or nothing (never the whole scene).
+    if (circled.length > 0 && !circledCoversScene(ctx.scene, circled)) {
+      return attempt({
+        action: 'edit',
+        field: 'remove',
+        from: circled.slice(0, 4).join(' || '),
+        message: `Removed "${circled[0]!.slice(0, 28)}"`,
+      });
+    }
+    // Only clear the whole graphic when the user didn't explicitly ask to remove a sub-part ("text/label/badge/bullet").
+    if (!/\b(text|label|badge|item|bullet|line|part)\b/.test(lower)) {
+      return attempt({ action: 'edit', field: 'remove', to: 'graphic', message: 'Removed the graphic' });
+    }
+    return null;
+  }
+
+  // Named visible-text removal: "remove SOUTH PORTICO", "hide the 40% badge", "delete Private".
+  const namedRemove = /^(?:remove|delete|hide|drop|get rid of)\s+(?:the\s+)?["“]?(.+?)["”]?(?:\s+(?:text|label|badge|item|bullet|line))?$/.exec(
+    lower,
+  );
+  if (namedRemove?.[1]) {
+    const query = namedRemove[1].trim();
+    if (query.length >= 2 && !WHOLE_GRAPHIC_TARGETS.has(query)) {
+      const candidates = [...(opts.circledTexts ?? []), ...extractSceneTexts(ctx.scene.content)];
+      const matched = candidates.find(
+        (c) => c.toLowerCase() === query || c.toLowerCase().includes(query),
+      );
+      if (matched) {
+        const surgical = attempt({
+          action: 'edit',
+          field: 'remove',
+          from: matched,
+          message: `Removed "${matched.slice(0, 28)}"`,
+        });
+        if (surgical) return surgical;
+      }
+    }
   }
 
   // Unambiguous background switches.
@@ -1470,7 +2641,130 @@ export function tryDeterministicReelNote(
     return attempt({ action: 'edit', field: 'swap', template: 'statement', message: 'Switched to statement' });
   }
 
-  return null;
+  return tryCompoundReelNote(ctx, raw, opts)?.applied ?? null;
+}
+
+// ----- compound notes ("change the headline to X, make it light and update the stat to 300ms") ----
+
+const CLAUSE_VERBS =
+  'change|update|set|make|rename|replace|edit|turn|switch|use|remove|delete|hide|drop|put|add|swap|show|give|move';
+const CLAUSE_SPLIT_RE = new RegExp(
+  `\\s*(?:,\\s*(?:and\\s+|then\\s+)?|;\\s*|\\s+and\\s+(?:then\\s+)?|\\s+then\\s+)(?=(?:${CLAUSE_VERBS})\\b)`,
+  'i',
+);
+const SET_CLAUSE_RE =
+  /^(?:change|update|set|make|rename|replace|edit|turn)\s+(?:the\s+|this\s+)?(.+?)\s+(?:to|into|as|say|says|read|reads|=)\s+(.+)$/i;
+const BG_CLAUSE_RE =
+  /^(?:(?:make|turn|set|switch|change)\s+(?:it|this|the\s+(?:background|bg|scene)|bg|background)\s+(?:to\s+)?|switch\s+to\s+|use\s+(?:a\s+)?)?(light|white|dark|black|cream)(?:\s+(?:mode|bg|background|theme|look))?$/i;
+const LAYOUT_CLAUSE_RE =
+  /^(?:(?:make|turn|switch|change)\s+(?:it|this|the\s+layout)?\s*(?:to\s+)?|use\s+(?:a\s+)?)?(full\s*screen|full|split(?:\s+screen)?|picture\s+in\s+picture|pip)(?:\s+layout)?$/i;
+const STAT_TARGET_RE = /^(?:stat|number|metric|value|counter|figure|percent|percentage|count)$/i;
+const SUB_TARGET_RE = /^(?:sub|subtitle|subtext|subheading|subhead|tagline)$/i;
+const KICKER_TARGET_RE = /^(?:kicker|eyebrow|top\s+label|label\s+above)$/i;
+const TAG_TARGET_RE = /^(?:tag|corner\s+tag)$/i;
+
+const unquote = (v: string) =>
+  v
+    .trim()
+    .replace(/^["“'‘]+|["”'’.!]+$/g, '')
+    .trim();
+
+/** One clause as a `reel.note.local` answer, or null when the clause isn't understood. */
+function clauseToOutput(scene: ReelScene, clause: string): ReelNoteLocalOutput | null {
+  const c = clause.trim().replace(/[.!]+$/, '');
+  if (!c) return null;
+  const bg = BG_CLAUSE_RE.exec(c);
+  if (bg?.[1]) {
+    const v = bg[1].toLowerCase();
+    const wanted = v === 'white' ? 'light' : v === 'black' ? 'dark' : (v as 'light' | 'dark' | 'cream');
+    return { action: 'edit', bg: wanted, message: `Switched to ${wanted} background` };
+  }
+  const lay = LAYOUT_CLAUSE_RE.exec(c);
+  if (lay?.[1]) {
+    const v = lay[1].toLowerCase();
+    const layout = v.startsWith('full') ? 'full' : v.startsWith('split') ? 'split' : 'pip';
+    return { action: 'edit', layout, message: `Switched to ${layout} layout` };
+  }
+  const set = SET_CLAUSE_RE.exec(c);
+  if (!set?.[1] || !set[2]) return null;
+  const target = set[1].trim().replace(/^(?:the|this)\s+/i, '');
+  const value = unquote(set[2]);
+  if (!value) return null;
+  if (GENERIC_HEADLINE_RE.test(target)) {
+    return { action: 'edit', field: 'title', to: value, message: 'Updated the headline' };
+  }
+  if (STAT_TARGET_RE.test(target)) {
+    return scene.content.template === 'counter'
+      ? { action: 'edit', field: 'value', to: value, message: `Updated the stat to ${value}` }
+      : { action: 'edit', field: 'replace', from: 'stat', to: value, message: `Updated the stat to ${value}` };
+  }
+  if (SUB_TARGET_RE.test(target)) return { action: 'edit', field: 'sub', to: value, message: 'Updated the subtitle' };
+  if (KICKER_TARGET_RE.test(target)) return { action: 'edit', field: 'kicker', to: value, message: 'Updated the label' };
+  if (TAG_TARGET_RE.test(target)) return { action: 'edit', field: 'tag', to: value, message: 'Updated the tag' };
+  // `change "40%" to "300ms"`: an exact visible text.
+  const literal = unquote(target);
+  if (literal.length < 2) return null;
+  return { action: 'edit', field: 'replace', from: literal, to: value, message: `Updated "${literal.slice(0, 24)}"` };
+}
+
+/**
+ * Deterministic parser for notes made of plain clauses ("change the headline to X, make it light
+ * and update the stat to 300ms"). Every clause must be understood and must land, applied in order
+ * through `applyReelNoteLocal` (so each step is schema-checked); otherwise null and nothing
+ * changes. Multi-edit notes are where a 3–4B on-device model is least reliable, so the editor runs
+ * this before Gemini Nano when a note has two or more clauses.
+ */
+export function tryCompoundReelNote(
+  ctx: ReelNoteContext,
+  noteText: string,
+  opts: { hook?: string | undefined; circledTexts?: readonly string[] | undefined } = {},
+): { applied: AppliedLocalReelNote; clauses: number } | null {
+  const clauses = noteText
+    .trim()
+    .split(CLAUSE_SPLIT_RE)
+    .map((c) => c.trim())
+    .filter(Boolean)
+    .slice(0, 6);
+  if (clauses.length === 0) return null;
+  let scene = ctx.scene;
+  let hook: string | null | undefined;
+  let currentHook = opts.hook;
+  const messages: string[] = [];
+  for (const clause of clauses) {
+    const out = clauseToOutput(scene, clause);
+    if (!out) return null;
+    // "make it light" on a light scene is already done, not a failure.
+    if (!out.field) {
+      const bg = out.bg === 'cream' && ctx.look === 'mono' ? 'light' : out.bg;
+      if ((bg === undefined || bg === scene.bg) && (out.layout === undefined || out.layout === scene.layout)) {
+        messages.push(out.message);
+        continue;
+      }
+    }
+    const res = applyReelNoteLocal({ ...ctx, scene }, out, {
+      hook: currentHook,
+      circledTexts: opts.circledTexts,
+      noteText: clause,
+    });
+    if (!res.changed || res.escalate) return null;
+    scene = res.scene;
+    if (res.hook !== undefined) {
+      hook = res.hook;
+      currentHook = res.hook ?? undefined;
+    }
+    messages.push(res.message);
+  }
+  return {
+    clauses: clauses.length,
+    applied: {
+      changed: true,
+      escalate: false,
+      scene,
+      ...(hook !== undefined ? { hook } : {}),
+      captions: [],
+      message: (clauses.length === 1 ? messages[0]! : `${clauses.length} edits: ${messages.join(', ')}`).slice(0, 140),
+    },
+  };
 }
 
 /** Runs the on-device reel note task (never reaches the cloud). */

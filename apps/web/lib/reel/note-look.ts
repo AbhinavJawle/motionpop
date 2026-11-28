@@ -1,3 +1,10 @@
+import {
+  circledScore,
+  groupText,
+  pickCircledTexts,
+  textGroupOf,
+  type CircledText,
+} from '@motionpop/motion/reel';
 import { reelMediaOf, type ReelMedia, type ReelPlan } from '@motionpop/schemas';
 import type { ReelNotePart } from '@motionpop/ai';
 import { cropGeometry, CAPTURE_QUALITY, type CaptureRegion } from '@/lib/notes/capture';
@@ -153,26 +160,24 @@ export function readReelTarget(
     // Texts of the current scene's graphic inside the circle, grouped by their parent element.
     if (sceneHost) {
       const seen = new Set<Element>();
+      const cands: CircledText[] = [];
       const walker = stageEl.ownerDocument.createTreeWalker(sceneHost, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         if (!clean(node.textContent)) continue;
         const el = node.parentElement;
         if (!el || !shown(el, stageEl)) continue;
-        const b = boxIn(el, stage);
-        if (!b || overlap(b, reg) <= 0) continue;
-        // A word-by-word heading reads as the whole heading.
-        const group =
-          el.parentElement &&
-          el.parentElement !== sceneHost &&
-          clean(el.parentElement.textContent).length <= 80
-            ? el.parentElement
-            : el;
+        // A word-by-word heading reads as the whole heading; sibling blocks stay separate.
+        const group = textGroupOf(el, sceneHost);
         if (seen.has(group)) continue;
+        const b = boxIn(group, stage);
+        const o = b ? overlap(b, reg) : 0;
+        if (!b || o <= 0) continue;
         seen.add(group);
-        const text = clean(group.textContent).slice(0, 80);
-        if (text && !out.texts.includes(text)) out.texts.push(text);
-        if (out.texts.length >= 8) break;
+        const text = groupText(group).slice(0, 80);
+        // A neighbour line the circle only grazes is not part of the note.
+        if (text) cands.push({ text, score: circledScore(o, area(b), regArea) });
       }
+      for (const t of pickCircledTexts(cands, 8)) if (!out.texts.includes(t)) out.texts.push(t);
       // Pictures by their asset, named by their request in this scene.
       const scene = plan.scenes.find((s) => s.id === sceneId);
       const media = scene ? reelMediaOf({ scenes: [scene] }) : [];

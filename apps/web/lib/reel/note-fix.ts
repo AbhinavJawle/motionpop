@@ -10,6 +10,7 @@ import {
   runReelNote,
   runReelNoteLocal,
   styleCraftDirection,
+  tryCompoundReelNote,
   tryDeterministicReelNote,
   type ReelComposeInput,
   type ReelComposeOutput,
@@ -265,9 +266,21 @@ export async function runReelNoteFix(
       const det = tryDeterministicReelNote(ctx, text, {
         hook: showsHook ? reel.hook : undefined,
         parts: seen.target.parts,
+        circledTexts: seen.target.texts,
       });
       return det ? applyLocalResult(det, 0) : null;
     };
+    // Notes made of several plain clauses ("change the headline to X, make it light and update the
+    // stat to 300ms") are parsed exactly on the device first: multi-edit JSON is where a 3–4B model
+    // is least reliable. Anything the parser doesn't fully understand goes to Gemini Nano.
+    const compound = tryCompoundReelNote(ctx, text, {
+      hook: showsHook ? reel.hook : undefined,
+      circledTexts: seen.target.texts,
+    });
+    if (compound && compound.clauses >= 2) {
+      const compoundOutcome = applyLocalResult(compound.applied, 0);
+      if (compoundOutcome) return compoundOutcome;
+    }
     const router = await resolveRouter(route).catch(() => null);
     if (!router) {
       const detOutcome = tryDeterministic();
@@ -280,6 +293,7 @@ export async function runReelNoteFix(
         const localInput = reelNoteLocalInput(ctx, {
           noteText: text,
           parts: seen.target.parts,
+          circledTexts: seen.target.texts,
           caption: seen.target.caption,
           hook: showsHook ? reel.hook : undefined,
           image,
@@ -288,13 +302,21 @@ export async function runReelNoteFix(
         if (stale()) return { kind: 'changed' };
         const applied = applyReelNoteLocal(ctx, localRes.output, {
           hook: showsHook ? reel.hook : undefined,
+          circledTexts: seen.target.texts,
+          noteText: text,
         });
         const directOutcome = applyLocalResult(applied, localRes.latencyMs);
         if (directOutcome) return directOutcome;
         const detOutcome = tryDeterministic();
         if (detOutcome) return detOutcome;
+        // Nano's own message describes the edit it meant ("Updated the headline"); when nothing
+        // landed, show why instead of a success line.
         escalateMessage =
-          applied.message || 'Needs cloud AI for a full graphic rewrite or custom animation.';
+          localRes.output.action === 'escalate'
+            ? applied.message || 'Needs cloud AI for a full graphic rewrite or custom animation.'
+            : applied.message && applied.message !== localRes.output.message.trim()
+              ? applied.message
+              : 'Gemini Nano couldn’t apply that to this scene. Rephrase it, or try the cloud.';
       } catch (err) {
         console.warn('[reel.note.local] on-device fix failed:', err);
         const detOutcome = tryDeterministic();
@@ -359,6 +381,7 @@ export async function runReelNoteFix(
       const localInput = reelNoteLocalInput(ctx, {
         noteText: text,
         parts: seen.target.parts,
+        circledTexts: seen.target.texts,
         caption: seen.target.caption,
         hook: showsHook ? reel.hook : undefined,
         image,
@@ -367,6 +390,8 @@ export async function runReelNoteFix(
       if (stale()) return { kind: 'changed' };
       const applied = applyReelNoteLocal(ctx, localRes.output, {
         hook: showsHook ? reel.hook : undefined,
+        circledTexts: seen.target.texts,
+        noteText: text,
       });
       const directOutcome = applyLocalResult(applied, localRes.latencyMs);
       if (directOutcome) {
@@ -376,6 +401,7 @@ export async function runReelNoteFix(
       const det = tryDeterministicReelNote(ctx, text, {
         hook: showsHook ? reel.hook : undefined,
         parts: seen.target.parts,
+        circledTexts: seen.target.texts,
       });
       const detOutcome = det ? applyLocalResult(det, localRes.latencyMs) : null;
       if (detOutcome) {
@@ -395,6 +421,7 @@ export async function runReelNoteFix(
       const det = tryDeterministicReelNote(ctx, text, {
         hook: showsHook ? reel.hook : undefined,
         parts: seen.target.parts,
+        circledTexts: seen.target.texts,
       });
       const detOutcome = det ? applyLocalResult(det, 0) : null;
       if (detOutcome) {

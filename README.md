@@ -1,95 +1,185 @@
+<div align="center">
+
 # motionpop
 
-**AI short-form video editor. Immaculate motion graphics. Hybrid on-device + cloud AI via Firebase AI Logic.**
+**Bring your voice. We'll bring the motion.**
 
-Motionpop is an open-source, agentic AI video editor and motion-graphics studio built for **Desktop Chrome**. Drop raw talking-head video, a voiceover, or a script—**Pip** auto-cuts dead air, hiccups and repeated takes non-destructively, directs deterministic `seek(tMs)` HTML/SVG motion graphics synced to every spoken word, edits locally on your device with **Chrome Gemini Nano via Firebase AI Logic** at $0 cost (even offline), and exports pixel-identical 1080p MP4s and transparent WebM overlays.
+Open-source AI video editor and deterministic motion-graphics studio powered by hybrid on-device + cloud AI.
 
-- **11 on-device Gemini Nano tasks via Firebase AI Logic (0 credits, offline-capable).**
-  - *Reel Engine (5 tasks):* automatic recipe/look picker (`setup.recommend`), talking-head reel frame notes (`reel.note.local`), instant Pip commands (`pip.quick`), 8-template offline reel drafts (`reel.draft`), and custom style parsing (`recipe.resolve`).
-  - *Motion-Graphic Slot Engine (6 tasks):* quick JSON Patch edits (`edit.patch`), multimodal JPEG slot frame notes (`note.fix`), background auto-fill (`component.fill`), chunked spoken-moment detection (`slots.detect`, honoring Remote Config `routing_slots_detect_device_max_words`), energy-arc planning (`direct.plan`), and prompt prefill (`prompt.prefill`).
-- **Auto-cuts raw talking-head video.** Multi-file upload (talking video + voiceover + B-roll + screenshots) paired with on-device Whisper WebGPU/WASM + 10 ms speech-energy mapping + LCS retake detection removes dead air, fillers, hiccups and repeated takes non-destructively—keeping your cleanest take.
-- **Dual deterministic engines + Bespoke Film Kit (zero GSAP).** Reel Engine v3 (21 templates, 5 stage layouts, 5 kinetic caption styles) + 6 flagship Film Kit motion archetypes (Editorial Paper Collage, Keynote Glass, Kinetic Reel, Financial Newsprint, Dark SaaS Glass UI, Blueprint Schematic) across **Talking-Head Reels, Voiceover/Script Reels, and Standalone Motion Graphics** in 16:9, 9:16, or 1:1 with **11 Studio Looks** and **≤ 1.02% preview-vs-MP4 diff** (plus transparent alpha WebM export).
-- **16 curated open-source `SKILL.md` director skills + 8 built-in recipes.** Selectable right alongside visual styles with GitHub attribution and preview thumbnails, backed by Firestore (`community_skills` + `users/{uid}/skills`) plus custom Markdown/GitHub skill imports.
-- **7 Firebase products in production.** Firebase AI Logic (`AgentPlatformBackend("global")` + `useLimitedUseAppCheckTokens: true`), App Check (reCAPTCHA Enterprise), Authentication (Google + Email/Password), Cloud Firestore (owner-only rules + server-only atomic credit ledger `allow write: if false`), Cloud Storage, Remote Config (live routing overrides, thresholds & kill switch), and Firebase App Hosting.
-- **Optional power-user Local LLM & BYOK modes.** Firebase AI Logic (Chrome Gemini Nano + Cloud Gemini) is always the zero-setup default; power users can optionally connect a local Ollama / LM Studio server or supply a browser-local Google AI Studio key (`listGeminiModels`) while keeping on-device Chrome Gemini Nano first at 0 Motionpop credits.
+[![Live App](https://img.shields.io/badge/Live_App-motionpop.app-00C48C?style=for-the-badge)](https://motionpop.app)
+[![Interactive Walkthrough](https://img.shields.io/badge/How_It_Works-%2Fhow--it--works-6C5CE7?style=for-the-badge)](https://motionpop.app/how-it-works)
+[![CI](https://github.com/AbhinavJawle/motionpop/actions/workflows/ci.yml/badge.svg?style=for-the-badge)](https://github.com/AbhinavJawle/motionpop/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg?style=for-the-badge)](LICENSE)
 
-> Built for **#BuildHybridAI 2026** (Firebase — Web / Chrome) using **Antigravity**, **8 official Firebase Agent Skills**, and **Kiro** (49 specs, 21 steering docs; also entered in **#KiroweenHackathon26**). Interactive walkthrough & live Nano probe: `/how-it-works`.
+[Product Tour](#inside-the-studio) · [How It Works](#how-it-works) · [Hybrid AI](#hybrid-ai--architecture) · [Try Gemini Nano](#try-on-device-gemini-nano) · [Quickstart](#quickstart) · [Codebase Map](#architecture--verification-reference)
 
-## Hybrid AI Architecture
+</div>
 
-```
-raw video / voice / script
-  ─▶ Whisper WebGPU/WASM worker (word-level int ms)
-  ─▶ 10 ms speech map + LCS retake/hiccup/dead-air auto-cutter + vocal prosody
-  ─▶ Firebase AI Logic hybrid router (default, zero API key setup):
-       • On-device Chrome Gemini Nano (11 tasks · 0 credits · offline · inferenceSource === "on_device")
-       • Cloud Gemini 4 Neon / Flash-Lite / TTS / Nano Banana 2.1 + Vertex AI Lyria 2
-       • Automatic Cloud Gemini fallback when Nano is absent (Safari / Firefox / Incognito)
-       • Optional power-user Ollama / LM Studio or BYOK (Nano still first via Firebase AI Logic)
-  ─▶ Real-world visual resolvers (Pixabay · Pexels · Wikimedia · Openverse · Simple Icons · d3-geo)
-  ─▶ Firestore-synced SKILL.md recipes + deterministic seek(tMs) HyperFrames composition
-  ─▶ 4-stage custom code & Vision QA gate ─▶ live preview ─▶ Cloud Run + FFmpeg ─▶ MP4 / alpha WebM
-```
+<br />
 
-| Layer | Tech |
-|---|---|
-| App | Next.js 16, React 19, TypeScript 6, Tailwind CSS 4, Motion (UI), Zustand + Immer (200-step undo) |
-| Hybrid AI (Default) | **Firebase AI Logic** (`AgentPlatformBackend("global")` + limited-use App Check tokens): 11 on-device Chrome Gemini Nano tasks + cloud `gemini-4-neon`, `gemini-3.5-flash-lite`, `gemini-3.8-flash-tts`, `gemini-nano-banana-2.1`, server-side Vertex AI `lyria-002` music, plus optional Ollama / LM Studio & browser-local BYOK |
-| Firebase Ecosystem (7 Products) | **AI Logic**, **App Check** (reCAPTCHA Enterprise + limited-use tokens), **Authentication**, **Firestore** (projects, custom `SKILL.md` DB sync, atomic server-only credit ledger), **Cloud Storage**, **Remote Config** (live routing & kill switch), **App Hosting** |
-| Motion & Video | Deterministic zero-GSAP `seek(tMs)` core (`packages/motion`) rendered with **HyperFrames** (opaque sandbox player in editor, `@hyperframes/producer` + FFmpeg on Cloud Run) |
-| Audio & Auto-Cut | Whisper WebGPU/WASM worker (`transformers.js`), 10 ms speech-energy map, LCS retake & dead-air EDL, 70–400 Hz vocal prosody, 14-take procedural Web Audio SFX synth & auto voice ducking |
-| Media & Skills | Pixabay, Pexels, Wikimedia Commons, Openverse (CC0/CC-BY), Simple Icons + Favicons, optional Headless Chrome screenshots (`MP_SCREENSHOTS=on`), Natural Earth `d3-geo` maps, built-in + GitHub/Firestore `SKILL.md` recipes |
+![Motionpop Studio Editor showing Pip AI co-director, live On-Device Gemini Nano status pill, Draw-a-Note surgical editing on a 16:9 motion graphic, free on-device quick edit inspector, and word-synced multi-track timeline](docs/assets/screenshots/editor-studio.jpg)
 
-## On-device AI in Desktop Chrome
+Drop raw talking-head footage, a voiceover, or a script into the browser. **Motionpop** transcribes and cuts dead air and bad takes locally, directs deterministic HTML/SVG motion graphics synced to every spoken word, runs everyday edits free on **Chrome Gemini Nano** (even offline), and exports frame-accurate **1080p MP4s** and **transparent alpha WebM overlays**.
 
-Motionpop runs on **Firebase AI Logic out of the box** (no API key needed). On Desktop Chrome 139+ with Gemini Nano enabled, 11 editing tasks run locally at 0 credits and even offline; on other browsers, Firebase AI Logic automatically falls back to cloud Gemini.
+---
 
-1. Use Desktop Chrome 139 or newer.
-2. Open `chrome://flags/#prompt-api-for-gemini-nano-multimodal-input`, set it to **Enabled** and relaunch Chrome.
-3. Open `/how-it-works` or **Settings › AI & models** and click **Set up Gemini Nano** (or click **Test Gemini Nano** on `/how-it-works` once ready to inspect a live `inferenceSource: "on_device"` response).
-4. Once status reads **Gemini Nano READY**, edits display the mint `⚡ free · on-device` chip and keep working even offline.
+## See It in Action
 
-## For Judges: Firebase Verification Map
+| Draw-a-Note · Circle one element to edit (`0` credits) | On-Device Chrome Gemini Nano (`0` credits · offline) |
+| :---: | :---: |
+| ![Draw-a-Note surgical edit on a motion graphic frame](docs/assets/gifs/draw-a-note.gif) | ![On-device Chrome Gemini Nano running locally in the editor](docs/assets/gifs/gemini-nano-on-device.gif) |
+| *Circle any title, stat, or badge on the canvas to patch just that element with 1-click undo.* | *Quick studio edits run locally via Firebase AI Logic + Chrome Gemini Nano with live `on_device` telemetry.* |
 
-- **Default hybrid path (no API key needed):** Firebase AI Logic (`AgentPlatformBackend("global")` + `useLimitedUseAppCheckTokens: true`) in `apps/web/lib/firebase/client.ts`, `packages/ai/src/providers/firebase.ts`, `packages/ai/src/speech.ts`, and `packages/ai/src/image.ts`.
-- **Browser hybrid router (`firebaseProvider` + cold-offline fallback):** `apps/web/lib/ai/router-client.ts`, `apps/web/lib/pipeline/browser-deps.ts` (`detectSlots`), and `packages/ai/src/router.ts`.
-- **Remote Config, App Check, Auth & Security Rules:** `packages/schemas/src/config.ts`, `apps/web/lib/firebase/remote-config.ts`, `apps/web/lib/firebase/verify.server.ts`, `firestore.rules`, `storage.rules`, and `services/render/src/store/ledger.ts`.
-- **Testing hybrid fallback:** Click **Test Gemini Nano** on `/how-it-works` or run a frame note / Pip quick edit in Desktop Chrome 139+ (executes on-device with Gemini Nano at 0 credits, even offline), then open the same hosted URL in Safari/Firefox/Incognito (automatically falls back to Cloud Gemini via Firebase AI Logic).
-- **Optional power-user modes:** Ollama / LM Studio and BYOK in **Settings › AI & models** are strictly optional; Firebase AI Logic is always the zero-setup default.
+---
 
-## Repository
+## Inside the Studio
 
-```
-apps/web           Next.js 16 app (landing, /how-it-works, /pricing, dashboard, start, editor, recipes, skills, styles, settings)
-packages/schemas   Zod 4 schemas shared across browser, API and Cloud Run
-packages/motion    Deterministic motion core, 21 reel templates, 6 Film Kit archetypes, 9 explainer scenes, 11 studio looks, HyperFrames compiler, procedural SFX
-packages/ai        Firebase AI Logic hybrid router, 20+ tasks (11 on-device Nano), 16 curated open-source skills, prompts, schema/cap guards, Lyria 2, dynamic BYOK
-services/render    Cloud Run render service (@hyperframes/producer + FFmpeg parity compositor) & Firestore credit/billing ledger
-skills/            8 Reel Director Recipes & 8 Motion-Graphic Slot Skills (Markdown)
-.kiro/             49 EARS specs, 21 steering docs, hooks, 8 Firebase Agent Skills & HyperFrames skills
-docs/              plan, decisions (D-001..D-087+), third-party disclosure, demo scripts, hackathon write-ups
-```
+| Talking-Head Reel Editor (`9:16`) | Multi-Modal Intake (`/start`) |
+| :---: | :---: |
+| ![Talking-Head Reel Editor with Pip assistant, split-screen preview, and auto-cut timeline](apps/web/public/landing/editor-reel.jpg) | ![Start screen for recording voice, uploading multi-file footage, or pasting a script](docs/assets/screenshots/start.jpg) |
+| *Auto-cuts silence and retakes non-destructively, then directs split-screen motion scenes synced to every word.* | *Record live, drop talking-head video + B-roll + screenshots together, or start straight from a script.* |
 
-## Development
+| Director Recipes (`/recipes`) | Editable `SKILL.md` Playbook (`/skills`) |
+| :---: | :---: |
+| ![Director Recipes page showing 8 built-in Markdown playbooks](docs/assets/screenshots/recipes.jpg) | ![Director Skills library with 32 built-in and open-source skills plus custom import](docs/assets/screenshots/skills.jpg) |
+| *8 built-in recipes control pacing, layout, and tone before a single scene is built—plus custom on-device recipes.* | *Inspect, fork, or import `SKILL.md` motion rules from GitHub with automatic Firestore account sync.* |
 
-Requires Node 24 and pnpm 11.
+| Studio Home & Live On-Device Status (`/dashboard`) | Hybrid AI, Ollama & BYOK Settings (`/settings`) |
+| :---: | :---: |
+| ![Studio dashboard showing live On-Device Gemini Nano Ready bar and quick intake](docs/assets/screenshots/dashboard.jpg) | ![AI and Models settings showing Chrome Gemini Nano, Ollama, LM Studio, and Gemini BYOK](docs/assets/screenshots/settings-ai.jpg) |
+| *Always-visible local model readiness right at the top—zero guesswork on what runs locally vs. in the cloud.* | *Use Chrome Gemini Nano by default, connect local Ollama / LM Studio models, or bring your own Gemini API key.* |
+
+---
+
+## How It Works
+
+1. **Browser-first auto-cut & word sync.** Whisper runs locally in a WebGPU/WASM worker alongside a 10 ms speech-energy map and LCS retake detection—trimming pauses, stutters, and repeated takes before anything hits a server.
+2. **Hybrid on-device + cloud AI.** Small, frequent edits run on **Chrome Gemini Nano** via **Firebase AI Logic** at `0` credits. Heavy creative lifts (custom scenes, full directing, TTS voiceovers, 1K art, Lyria 2 music) route to cloud Gemini. Cost chips (`⚡ free · on-device` vs. `☁️ N credits`) are always shown upfront.
+3. **Deterministic motion, zero GSAP.** Every graphic compiles to pure `seek(tMs)` HTML/SVG for **HyperFrames**. What you scrub in the sandboxed browser preview matches the Cloud Run 1080p MP4 / alpha WebM export within **`≤ 1.02%` pixel diff**.
+4. **Surgical editing with Draw-a-Note & Pip.** Circle a single element on any frame to change only that element, or ask **Pip** to re-direct scenes, adjust captions, or add sound effects—all backed by a **200-step undo/redo** stack.
+5. **Real media & procedural audio.** Built-in resolvers pull CC0/CC-BY media (Pixabay, Pexels, Wikimedia, Openverse), sanitized brand icons, offline Natural Earth maps, optional headless web captures, and a 14-take Web Audio SFX synthesizer.
+
+New accounts start with **15 free cloud credits** (no card required). All 11 Gemini Nano tasks, local Whisper transcription, auto-cut, and 1080p MP4/WebM exports cost **`0` credits**.
+
+---
+
+## Hybrid AI & Architecture
+
+Every AI call flows through one typed router ([`packages/ai/src/router.ts`](packages/ai/src/router.ts)) backed by **Firebase AI Logic** (`AgentPlatformBackend("global")` + limited-use App Check tokens):
+
+![Motionpop High-Level System Architecture](docs/assets/diagrams/01-high-level-architecture.png)
+
+| Tier | Runtime | What Runs Here |
+| --- | --- | --- |
+| **⚡ On-Device** (`0` credits · offline) | **Chrome Gemini Nano** via `firebase/ai` (`ONLY_ON_DEVICE` / `PREFER_ON_DEVICE`) | **11 everyday studio tasks** — quick edits, surgical Draw-a-Note fixes (including multimodal JPEG crops), Pip quick commands, offline 8-template reel drafting, slot detection, auto-fill, and setup/recipe recommendations. |
+| **☁️ Cloud Frontier** (`ONLY_IN_CLOUD`) | **Gemini 4 Neon**, **3.5 Flash-Lite**, **3.8 Flash TTS**, **Nano Banana 2.1**, **Vertex AI Lyria 2** | Custom HTML/SVG scene composition, 21-template reel directing, multi-step Pip plans, B-roll indexing, natural voiceovers, 1K illustrations/cutouts, and looping soundtracks. |
+| **🔁 Fallback & Local LLMs** | **Firebase AI Logic** + optional **Ollama / LM Studio / BYOK** | Safari, Firefox, and Incognito fall back to Cloud Gemini automatically with zero setup. Power users can connect local Ollama / LM Studio servers or a browser-only Gemini key in **Settings › AI & models**. |
+
+<details>
+<summary><strong>Deep-dive sequence & verification diagrams</strong> (Hybrid AI · Video Pipeline · Sandbox Parity & 4-Stage QA)</summary>
+
+#### Hybrid AI Routing & Atomic Credit Ledger
+![Hybrid AI Routing Sequence](docs/assets/diagrams/02-hybrid-ai-sequence.png)
+
+#### End-to-End Video & Audio Pipeline
+![Video Pipeline Sequence](docs/assets/diagrams/03-video-pipeline-sequence.png)
+
+#### Sandboxed Preview Parity & 4-Stage Motion QA Gate
+![Sandbox Parity and 4-Stage Verification](docs/assets/diagrams/04-parity-and-verification.png)
+
+</details>
+
+---
+
+## Try On-Device Gemini Nano
+
+Motionpop works in any modern browser with zero API keys. To see the **11 local Gemini Nano tasks** running on-device:
+
+1. Open **Desktop Chrome 148+** (Chrome downloads Gemini Nano once on demand; requires ~22 GB free disk space).
+2. *(Optional — enables on-device multimodal JPEG frame notes)* Enable `chrome://flags/#prompt-api-for-gemini-nano-multimodal-input` and relaunch Chrome.
+3. Open [`motionpop.app/how-it-works`](https://motionpop.app/how-it-works) (no login required) or **Settings › AI & models** and click **Set up Gemini Nano**.
+4. Once status shows **Gemini Nano READY**, click **Test Gemini Nano** to verify a live `inferenceSource: "on_device"` response. On-device actions show the mint `⚡ free · on-device` chip and continue working offline.
+
+---
+
+## Quickstart
+
+**Prerequisites:** Node `24+` and pnpm `11+` (Java 21 + `ffmpeg` for Firebase Emulators or local render/E2E suites).
 
 ```bash
 pnpm install
-cp .env.example apps/web/.env.local   # fill in Firebase web config; never commit real keys
-pnpm dev          # web app
-pnpm test         # 394 test files (unit + fast-check property-based tests)
-pnpm typecheck && pnpm lint
+cp .env.example apps/web/.env.local
+pnpm dev
 ```
 
-## How we build
+Open `http://localhost:3000`.
 
-Spec-driven with **Antigravity**, **8 official Firebase Agent Skills**, and **Kiro**: steering rules in `.kiro/steering`, 49 specs in `.kiro/specs/<NN-feature>/` (requirements → design → tasks), and honest engineering logs in [`DEV_LOG.md`](DEV_LOG.md) and [`KIRO_LOG.md`](KIRO_LOG.md).
+### Test & Verification Commands
 
-## Third-party resources
+```bash
+pnpm typecheck                            # Strict TypeScript check across all workspaces
+pnpm lint && pnpm format:check            # ESLint + Prettier
+pnpm test                                 # Vitest unit + fast-check property tests
+pnpm --filter @motionpop/web test:rules   # Firestore & Storage security rules on emulators
+pnpm motion:check big-number              # Visual layout, contrast & 3-format still checks
+pnpm --filter @motionpop/web e2e          # Playwright end-to-end suite
+pnpm build                                # Full production build (motion runtime + Next.js)
+```
 
-See [`docs/third-party.md`](docs/third-party.md).
+---
+
+## Architecture & Verification Reference
+
+Concise map of the codebase, infrastructure, specs, and automated checks for contributors and automated reviewers.
+
+### System & Stack Facts
+
+| Dimension | Implementation & Verifiable Proof |
+| --- | --- |
+| **Live Deployment** | [`https://motionpop.app`](https://motionpop.app) · Interactive architecture & live Nano probe (no login): [`/how-it-works`](https://motionpop.app/how-it-works) |
+| **Web Stack** | Next.js 16 (App Router), React 19, TypeScript 6 (strict), Tailwind CSS 4, Motion, Zustand + Immer (200-step undo), Zod 4 |
+| **Firebase Platform (7 Products)** | **AI Logic** (`firebase@13.3.0`) · **App Check** (reCAPTCHA Enterprise + `useLimitedUseAppCheckTokens: true`) · **Authentication** (Google + Email/Password) · **Cloud Firestore** (projects, `community_skills` + `users/{uid}/skills`, AI telemetry, server-only atomic credit ledger with `allow write: if false`) · **Cloud Storage** (per-UID media + public `/s/...` shares) · **Remote Config** (live routing overrides, Nano thresholds, active models, kill switch) · **App Hosting** ([`apps/web/apphosting.yaml`](apps/web/apphosting.yaml)) |
+| **Motion & Render Engine** | Pure `seek(tMs)` runtime ([`packages/motion/`](packages/motion/)) · 21 reel templates, 6 Film Kit archetypes, 9 explainer scenes, 11 studio looks (`16:9`, `9:16`, `1:1`) · `@hyperframes/player` opaque sandbox in browser · `@hyperframes/producer` + FFmpeg on Cloud Run Jobs (`services/render/`) · **`≤ 1.02%` preview-vs-export pixel diff** |
+| **4-Stage Motion QA Gate** | Static code lint → `@hyperframes/lint` → opaque iframe DOM inspection → Vision QA self-repair (max 2 rounds, auto-refund on failure) |
+| **Spec-Driven Engineering (`.kiro/`)** | **49 EARS specs** ([`.kiro/specs/`](.kiro/specs/)), **21 steering rules** ([`.kiro/steering/`](.kiro/steering/)), **3 custom agents** (`motionpop-builder`, `motion-qa`, `spec-reviewer` in [`.kiro/agents/`](.kiro/agents/)), hooks ([`.kiro/hooks/`](.kiro/hooks/)), MCP config ([`.kiro/settings/`](.kiro/settings/)), **15 agent skills** ([`.kiro/skills/`](.kiro/skills/)) |
+| **Automated Test & Security Suite** | **415 test files** (Vitest, `fast-check` property-based fuzzing, Firebase Emulator rules tests, visual still checks, Playwright E2E) + Gitleaks secret scanning in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) + DNS-pinned SSRF guard for web captures |
+
+### Key Source Files
+
+| Subsystem | Source Path(s) |
+| --- | --- |
+| Firebase client, AI Logic & limited-use App Check | [`apps/web/lib/firebase/client.ts`](apps/web/lib/firebase/client.ts) |
+| Hybrid `InferenceMode`, `inferenceSource`, TTS & Image | [`packages/ai/src/providers/firebase.ts`](packages/ai/src/providers/firebase.ts) · [`packages/ai/src/speech.ts`](packages/ai/src/speech.ts) · [`packages/ai/src/image.ts`](packages/ai/src/image.ts) |
+| Typed Hybrid AI router & offline Nano fallback | [`packages/ai/src/router.ts`](packages/ai/src/router.ts) · [`apps/web/lib/ai/router-client.ts`](apps/web/lib/ai/router-client.ts) |
+| Surgical Draw-a-Note & sandboxed iframe hit-test | [`packages/ai/src/reel/note-local.ts`](packages/ai/src/reel/note-local.ts) · [`packages/motion/src/reel/custom.ts`](packages/motion/src/reel/custom.ts) |
+| Remote Config, server auth & atomic credit ledger | [`packages/schemas/src/config.ts`](packages/schemas/src/config.ts) · [`apps/web/lib/firebase/verify.server.ts`](apps/web/lib/firebase/verify.server.ts) · [`services/render/src/store/ledger.ts`](services/render/src/store/ledger.ts) |
+| Security rules & Cloud Run / App Hosting deploy | [`firestore.rules`](firestore.rules) · [`storage.rules`](storage.rules) · [`apps/web/apphosting.yaml`](apps/web/apphosting.yaml) · [`services/render/deploy.sh`](services/render/deploy.sh) |
+| Director skills, recipes & engineering logs | [`skills/`](skills/) · [`DEV_LOG.md`](DEV_LOG.md) · [`KIRO_LOG.md`](KIRO_LOG.md) · [`docs/decisions.md`](docs/decisions.md) · [`docs/third-party.md`](docs/third-party.md) |
+
+<details>
+<summary><strong>Complete 11-Task On-Device Nano Matrix & Workspace Layout</strong></summary>
+
+#### On-Device Chrome Gemini Nano Tasks (`0` Credits)
+- **Reel Engine (5):** `setup.recommend`, `reel.note.local`, `pip.quick`, `reel.draft` (8 offline templates), `recipe.resolve`
+- **Slot Engine (6):** `edit.patch`, `note.fix` (multimodal JPEG crop), `component.fill` (background auto-fill), `slots.detect` (chunked `≤ 400` words via Remote Config), `direct.plan`, `prompt.prefill`
+
+#### Monorepo Layout
+
+```text
+apps/web/          Next.js 16 app (landing, /how-it-works, /pricing, dashboard, start, editor, recipes, skills, styles, settings)
+packages/schemas/  Shared Zod 4 schemas (browser, Next.js API routes, Cloud Run worker)
+packages/motion/   Deterministic seek(tMs) runtime, 21 reel templates, 6 Film Kit archetypes, 9 explainer scenes, 11 looks, HyperFrames compiler, procedural SFX
+packages/ai/       Firebase AI Logic hybrid router, 20+ AI tasks (11 on-device Nano), 16 curated open-source skills, schema guards, Lyria 2, Ollama/BYOK
+services/render/   Cloud Run Jobs render worker (@hyperframes/producer + FFmpeg parity compositor) & server-only Firestore credit ledger
+skills/            8 built-in Reel Director Recipes & 8 Motion-Graphic Slot Skills (SKILL.md)
+.kiro/             49 EARS specs, 21 steering docs, 3 custom agents, hooks, MCP settings, and 15 agent skills
+docs/              Product screenshots, GIFs, architecture diagrams, plan, decision log, and third-party attribution
+```
+
+</details>
+
+---
 
 ## License
 
-Apache-2.0. See [`LICENSE`](LICENSE).
+Licensed under the **Apache License 2.0**. See [`LICENSE`](LICENSE) for details.

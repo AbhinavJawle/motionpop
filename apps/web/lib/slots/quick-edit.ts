@@ -16,6 +16,7 @@ import { newSpendKey, type CreditsClient } from '@/lib/credits/client';
 import { spendWithUi } from '@/lib/credits/spend-with-ui';
 import { sceneFor, schemaFor } from '@/lib/motion/registry';
 import type { EditorStore } from '@/lib/stores/editor';
+import { customPatchRejected } from './custom-gate';
 import { newVersion } from './new-version';
 import { sceneGate } from './scene-fill';
 
@@ -139,6 +140,10 @@ export async function runQuickEdit(
     return route.kind === 'cloud' ? { kind: 'cloud-failed' } : { kind: 'device-failed' };
   }
   const { params, timing } = splitEditDoc(applied.params, defaults);
+  if (customPatchRejected(slot.componentId, slot.params, params)) {
+    await refund();
+    return route.kind === 'cloud' ? { kind: 'cloud-failed' } : { kind: 'device-failed' };
+  }
   const ranOn = res.ranOn === 'cloud' ? 'cloud' : 'device';
   const version = newVersion({
     slotId,
