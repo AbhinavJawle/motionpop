@@ -22,7 +22,7 @@ import type { Router, TaskDef } from '../router';
 import { findWordRun, type ReelNoteContext } from './note';
 import { cut } from './text';
 
-export const REEL_NOTE_LOCAL_PROMPT_VERSION = 'v7';
+export const REEL_NOTE_LOCAL_PROMPT_VERSION = 'v8';
 
 export interface CircledElementInfo {
   selector: string;
@@ -126,12 +126,14 @@ ALWAYS prefer action="edit" whenever ANY capability below fits — INCLUDING whe
 Examples:
 - Circled elements: #1 [icon: svg symbol (48x48)], note "remove this symbol" -> {"action":"edit","field":"remove","to":"element","message":"Removed the symbol"}
 - Circled elements: #1 [icon: svg symbol (48x48)], note "make it coral and bigger" -> {"action":"edit","field":"style","to":"color:#FF6A3D; fill:#FF6A3D; transform:scale(1.3)","message":"Made symbol coral and bigger"}
+- Note "make it smaller and not bold" -> {"action":"edit","field":"style","to":"transform:scale(0.8); font-weight:400","message":"Made smaller and regular weight"}
 - Circled texts: "EST. 1800", note "remove this" -> {"action":"edit","field":"remove","from":"EST. 1800","message":"Removed EST. 1800"}
 - "change headline to SHIP FAST, make it light, update stat to 300ms" -> {"action":"edit","field":"replace","from":"headline || stat","to":"SHIP FAST || 300ms","bg":"light","message":"Updated headline, stat, and light bg"}
 - "remove the whole graphic" -> {"action":"edit","field":"remove","to":"graphic","message":"Removed the graphic"}
 
 ONLY return action="escalate" for brand-new complex animations, fetching new photos/logos/illustrations, or full artwork redesigns.
 Rules:
+- NEVER put CSS (like font-size, font-weight, transform, color) in field="title", "kicker", "sub", "tag", "hook", or "replace"; ALWAYS use field="style" for visual/typography styling.
 - NEVER put "speaker" in "from" or "to" for field="remove".
 - Any circled non-text symbol/emoji/icon/shape/image removal -> field="remove", to="element".
 - "remove this"/"delete this" removes ONLY what was circled; use to="graphic" ONLY when user asks for the whole graphic.
@@ -1644,14 +1646,118 @@ const COLOR_KEYWORDS: Readonly<Record<string, string>> = {
   silver: '#cbd5e1',
 };
 
+const EXTRA_CSS_PROPS = new Set([
+  'font-family',
+  'line-height',
+  'margin',
+  'margin-top',
+  'margin-bottom',
+  'margin-left',
+  'margin-right',
+  'width',
+  'height',
+  'top',
+  'left',
+  'right',
+  'bottom',
+  'z-index',
+  'text-shadow',
+  'position',
+  'gap',
+  'align-items',
+  'justify-content',
+]);
+
+const INLINE_HTML_TAGS = new Set(['span', 'em', 'strong', 'a', 'small', 'mark', 'b', 'i']);
+
+const NOTE_WANTS_LITERAL_TEXT_RE =
+  /\b(say|says|read|reads|write|rewrite|change\s+(?:the\s+)?(?:text|word|words|headline|title|kicker|label|sub|subtitle|tag|hook)\s+to|replace\s+.+\s+with|rename)\b|["“][^"”]+["”]/i;
+
+/** True when `raw` contains at least one explicit CSS `property: value` declaration (never matches `"Step 1: Go"` or `"3:00 PM"`). */
+function looksLikeCssDeclarations(raw: string): boolean {
+  const segments = raw
+    .split(/[;\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (segments.length === 0) return false;
+  return segments.some((seg) => {
+    const colon = seg.indexOf(':');
+    if (colon <= 0) return false;
+    const prop = seg.slice(0, colon).trim().toLowerCase();
+    const val = seg.slice(colon + 1).trim();
+    if (!val) return false;
+    return SAFE_CSS_PROPS.has(prop) || EXTRA_CSS_PROPS.has(prop);
+  });
+}
+
+function isMisroutedStyleEdit(
+  field: ReelNoteLocalField | undefined,
+  to: string,
+  noteText: string | undefined,
+): boolean {
+  if (!to) return false;
+  if (
+    field !== 'title' &&
+    field !== 'kicker' &&
+    field !== 'sub' &&
+    field !== 'replace' &&
+    field !== 'tag' &&
+    field !== 'hook'
+  ) {
+    return false;
+  }
+  if (looksLikeCssDeclarations(to)) return true;
+  if (noteText && !NOTE_WANTS_LITERAL_TEXT_RE.test(noteText) && looksLikeVisualStyleSpec(to)) {
+    return true;
+  }
+  return false;
+}
+
+function normalizeFontWeight(val: string): string {
+  const vl = val.trim().toLowerCase();
+  if (vl === 'normal' || vl === 'regular') return '400';
+  if (vl === 'lighter' || vl === 'light' || vl === 'thin') return '300';
+  if (vl === 'bold' || vl === 'bolder') return '800';
+  return val.trim();
+}
+
+/** Converts relative `font-size` values (`smaller`, `80%`, `0.8em`) to a safe visual scale so they never collapse relative to a 16px parent. */
+function parseFontSizeOverride(val: string): { transform?: string; fontSize?: string } | null {
+  const vl = val.trim().toLowerCase();
+  if (vl === 'smaller' || vl === 'small' || vl === 'x-small' || vl === 'xx-small') {
+    return { transform: 'scale(0.8)' };
+  }
+  if (vl === 'larger' || vl === 'large' || vl === 'x-large' || vl === 'xx-large') {
+    return { transform: 'scale(1.2)' };
+  }
+  const pct = /^(\d+(?:\.\d+)?)%$/.exec(vl);
+  if (pct?.[1]) {
+    const n = Number(pct[1]) / 100;
+    if (Number.isFinite(n) && n > 0) {
+      return { transform: `scale(${Math.min(2, Math.max(0.4, n)).toFixed(2)})` };
+    }
+  }
+  const em = /^(\d+(?:\.\d+)?)em$/.exec(vl);
+  if (em?.[1]) {
+    const n = Number(em[1]);
+    if (Number.isFinite(n) && n > 0) {
+      return { transform: `scale(${Math.min(2, Math.max(0.4, n)).toFixed(2)})` };
+    }
+  }
+  if (/^\d+(?:\.\d+)?(?:px|rem)$/.test(vl)) {
+    return { fontSize: val.trim() };
+  }
+  return null;
+}
+
 function looksLikeVisualStyleSpec(raw: string): boolean {
   const s = raw.trim().toLowerCase();
   if (!s) return false;
-  if (/[;:]/.test(s)) return true;
-  if (/\b(scale|translate|rotate|rgb|rgba|hsl|px|em|rem|deg)\s*\(/i.test(s)) return true;
+  if (looksLikeCssDeclarations(raw)) return true;
+  if (/\b(scale|translate[xy]?|rotate|rgb|rgba|hsl)\s*\(/i.test(s)) return true;
   if (/^#[0-9a-f]{3,8}$/i.test(s)) return true;
   if (
-    /\b(smaller|bigger|larger|huge|tiny|bold|not bold|unbold|normal weight|lighter|thin|italic|uppercase|lowercase|move up|move down|move left|move right|glow|shadow|faded|subtle|dim|no border|borderless|rounded|pill|invert|flip|font-size|font-weight|opacity|transform)\b/.test(
+    /\b(smaller|bigger|larger|huge|tiny|bold|not bold|unbold|normal weight|regular weight|lighter|thin|italic|uppercase|lowercase|move up|move down|move left|move right|glow|shadow|faded|subtle|dim|no border|borderless|rounded|pill|invert|flip|font-size|font-weight|opacity|transform)\b/.test(
       s,
     )
   ) {
@@ -1673,6 +1779,7 @@ export function applyBuiltInSceneStyle(scene: ReelScene, rawSpec: string): ReelS
   const boxDecls: string[] = [];
   const textDecls: string[] = [];
   const transforms: string[] = [];
+  let recolor: string | null = null;
 
   const segments = spec.split(/[;\n]+/).map((s) => s.trim()).filter(Boolean);
   for (const seg of segments) {
@@ -1681,15 +1788,10 @@ export function applyBuiltInSceneStyle(scene: ReelScene, rawSpec: string): ReelS
     const prop = seg.slice(0, colon).trim().toLowerCase();
     const val = seg.slice(colon + 1).replace(/!important/gi, '').trim();
     if (!SAFE_CSS_PROPS.has(prop) || !isSafeCssValue(val)) continue;
-    const vl = val.toLowerCase();
     if (prop === 'font-size') {
-      if (vl === 'smaller' || vl === 'small' || vl === 'x-small') {
-        transforms.push('scale(0.8)');
-      } else if (vl === 'larger' || vl === 'large' || vl === 'x-large') {
-        transforms.push('scale(1.2)');
-      } else if (/^\d+(?:\.\d+)?(?:px|em|rem|%)$/.test(vl)) {
-        textDecls.push(`font-size: ${val} !important;`);
-      }
+      const parsed = parseFontSizeOverride(val);
+      if (parsed?.transform) transforms.push(parsed.transform);
+      else if (parsed?.fontSize) textDecls.push(`font-size: ${parsed.fontSize} !important;`);
       continue;
     }
     if (prop === 'scale') {
@@ -1705,8 +1807,13 @@ export function applyBuiltInSceneStyle(scene: ReelScene, rawSpec: string): ReelS
       continue;
     }
     if (prop === 'font-weight' || prop === 'font-style' || prop === 'text-transform' || prop === 'letter-spacing' || prop === 'text-decoration' || prop === 'color') {
-      const normalized = prop === 'font-weight' && (vl === 'normal' || vl === 'regular') ? '400' : val;
+      const normalized = prop === 'font-weight' ? normalizeFontWeight(val) : val;
+      if (prop === 'color') recolor ??= normalized;
       textDecls.push(`${prop}: ${normalized} !important;`);
+      continue;
+    }
+    if (prop === 'fill' || prop === 'stroke') {
+      recolor ??= val;
       continue;
     }
     if (prop === 'opacity' || prop === 'filter' || prop === 'background' || prop === 'background-color' || prop === 'border' || prop === 'border-radius' || prop === 'box-shadow') {
@@ -1716,7 +1823,7 @@ export function applyBuiltInSceneStyle(scene: ReelScene, rawSpec: string): ReelS
 
   // Also parse plain-English style phrases ("make it smaller and not bold", "make it coral").
   const lower = spec.toLowerCase();
-  if (boxDecls.length === 0 && textDecls.length === 0 && transforms.length === 0) {
+  if (boxDecls.length === 0 && textDecls.length === 0 && transforms.length === 0 && !recolor) {
     if (/\b(huge|much bigger|way bigger)\b/.test(lower)) transforms.push('scale(1.35)');
     else if (/\b(bigger|larger|enlarge|scale up|grow)\b/.test(lower)) transforms.push('scale(1.2)');
     else if (/\b(tiny|much smaller|way smaller)\b/.test(lower)) transforms.push('scale(0.65)');
@@ -1749,6 +1856,7 @@ export function applyBuiltInSceneStyle(scene: ReelScene, rawSpec: string): ReelS
     )?.[1];
     const pickedColor = hexMatch ?? namedColor;
     if (pickedColor) {
+      recolor = pickedColor;
       textDecls.push(`color: ${pickedColor} !important;`);
     }
   }
@@ -1757,12 +1865,18 @@ export function applyBuiltInSceneStyle(scene: ReelScene, rawSpec: string): ReelS
     boxDecls.push(`transform: ${transforms.join(' ')} !important;`);
     boxDecls.push('transform-origin: center center !important;');
   }
-  if (boxDecls.length === 0 && textDecls.length === 0) return null;
+  if (boxDecls.length === 0 && textDecls.length === 0 && !recolor) return null;
 
   const rootSel = `[data-reel-scene="${safeId}"] [data-reel-part="graphic"]`;
   const rules: string[] = [];
   if (boxDecls.length > 0) rules.push(`${rootSel} > * { ${boxDecls.join(' ')} }`);
   if (textDecls.length > 0) rules.push(`${rootSel}, ${rootSel} * { ${textDecls.join(' ')} }`);
+  if (recolor) {
+    rules.push(
+      `${rootSel} svg [stroke]:not([stroke="none"]) { stroke: ${recolor} !important; }`,
+      `${rootSel} svg [fill]:not([fill="none"]) { fill: ${recolor} !important; }`,
+    );
+  }
   const nextCss = `${(scene.css ?? '').trimEnd()}\n${rules.join('\n')}`.trim();
   if (nextCss.length > 2000) return null;
   return { ...scene, css: nextCss };
@@ -1810,8 +1924,11 @@ export function applyCustomElementStyle(
   const hasElem = SAFE_ELEMENT_SELECTOR_RE.test(sel);
   const scope = hasElem ? sel : '#mp-scene';
   const isSvg = target?.kind === 'icon' || target?.kind === 'svg';
+  const leafTag = hasElem ? /([a-z][a-z0-9-]*):nth-child\(\d+\)$/i.exec(sel)?.[1]?.toLowerCase() : undefined;
+  const isInlineTag = Boolean(leafTag && INLINE_HTML_TAGS.has(leafTag));
 
-  const decls: string[] = [];
+  const boxDecls: string[] = [];
+  const textDecls: string[] = [];
   const transforms: string[] = [];
   let recolor: string | null = null;
 
@@ -1823,6 +1940,12 @@ export function applyCustomElementStyle(
     const prop = seg.slice(0, colon).trim().toLowerCase();
     const val = seg.slice(colon + 1).replace(/!important/gi, '').trim();
     if (!SAFE_CSS_PROPS.has(prop) || !isSafeCssValue(val)) continue;
+    if (prop === 'font-size') {
+      const parsed = parseFontSizeOverride(val);
+      if (parsed?.transform) transforms.push(parsed.transform);
+      else if (parsed?.fontSize) textDecls.push(`font-size: ${parsed.fontSize} !important;`);
+      continue;
+    }
     if (prop === 'scale') {
       transforms.push(`scale(${val})`);
       continue;
@@ -1835,15 +1958,23 @@ export function applyCustomElementStyle(
       transforms.push(val);
       continue;
     }
-    if (prop === 'color' || prop === 'fill' || prop === 'stroke') {
-      recolor ??= val;
+    if (prop === 'font-weight' || prop === 'font-style' || prop === 'text-transform' || prop === 'letter-spacing' || prop === 'text-decoration' || prop === 'color') {
+      const normalized = prop === 'font-weight' ? normalizeFontWeight(val) : val;
+      if (prop === 'color') recolor ??= normalized;
+      textDecls.push(`${prop}: ${normalized} !important;`);
+      continue;
     }
-    decls.push(`${prop}: ${val} !important;`);
+    if (prop === 'fill' || prop === 'stroke') {
+      recolor ??= val;
+      boxDecls.push(`${prop}: ${val} !important;`);
+      continue;
+    }
+    boxDecls.push(`${prop}: ${val} !important;`);
   }
 
   // 2. Also understand natural keywords (when Nano or a direct note uses plain English style terms).
   const lower = spec.toLowerCase();
-  if (decls.length === 0 && transforms.length === 0) {
+  if (boxDecls.length === 0 && textDecls.length === 0 && transforms.length === 0) {
     if (/\b(hide|hidden|invisible|remove)\b/.test(lower) && hasElem) {
       return applyCustomElementHide(content, sel);
     }
@@ -1862,21 +1993,25 @@ export function applyCustomElementStyle(
     }
     if (/\bflip\b/.test(lower)) transforms.push('scaleX(-1)');
 
-    if (/\b(bold|bolder|heavy weight|heavy font|thicker)\b/.test(lower)) decls.push('font-weight: 800 !important;');
-    if (/\b(thin|lighter weight)\b/.test(lower)) decls.push('font-weight: 400 !important;');
-    if (/\bitalic\b/.test(lower)) decls.push('font-style: italic !important;');
-    if (/\b(uppercase|all caps|caps)\b/.test(lower)) decls.push('text-transform: uppercase !important;');
-    if (/\blowercase\b/.test(lower)) decls.push('text-transform: lowercase !important;');
-    if (/\b(no border|remove border|borderless|hide border)\b/.test(lower)) decls.push('border: none !important;');
-    if (/\b(pill|fully rounded)\b/.test(lower)) decls.push('border-radius: 9999px !important;');
-    else if (/\brounded\b/.test(lower)) decls.push('border-radius: 16px !important;');
-    if (/\b(subtle|dim|fade|faded|transparent|translucent|muted)\b/.test(lower)) decls.push('opacity: 0.45 !important;');
-    if (/\b(glow|neon glow)\b/.test(lower)) {
-      decls.push('filter: drop-shadow(0 0 14px currentColor) !important;');
-    } else if (/\b(shadow|drop shadow)\b/.test(lower)) {
-      decls.push('filter: drop-shadow(0 8px 18px rgba(0,0,0,0.35)) !important;');
+    if (/\b(not bold|unbold|normal weight|regular weight|less bold|remove bold|thin|lighter weight)\b/.test(lower)) {
+      textDecls.push('font-weight: 400 !important;');
+    } else if (/\b(bold|bolder|heavy weight|heavy font|thicker)\b/.test(lower)) {
+      textDecls.push('font-weight: 800 !important;');
     }
-    if (/\binvert\b/.test(lower)) decls.push('filter: invert(1) !important;');
+    if (/\b(not italic|no italic)\b/.test(lower)) textDecls.push('font-style: normal !important;');
+    else if (/\bitalic\b/.test(lower)) textDecls.push('font-style: italic !important;');
+    if (/\b(uppercase|all caps|caps)\b/.test(lower)) textDecls.push('text-transform: uppercase !important;');
+    if (/\blowercase\b/.test(lower)) textDecls.push('text-transform: lowercase !important;');
+    if (/\b(no border|remove border|borderless|hide border)\b/.test(lower)) boxDecls.push('border: none !important;');
+    if (/\b(pill|fully rounded)\b/.test(lower)) boxDecls.push('border-radius: 9999px !important;');
+    else if (/\brounded\b/.test(lower)) boxDecls.push('border-radius: 16px !important;');
+    if (/\b(subtle|dim|fade|faded|transparent|translucent|muted)\b/.test(lower)) boxDecls.push('opacity: 0.45 !important;');
+    if (/\b(glow|neon glow)\b/.test(lower)) {
+      boxDecls.push('filter: drop-shadow(0 0 14px currentColor) !important;');
+    } else if (/\b(shadow|drop shadow)\b/.test(lower)) {
+      boxDecls.push('filter: drop-shadow(0 8px 18px rgba(0,0,0,0.35)) !important;');
+    }
+    if (/\binvert\b/.test(lower)) boxDecls.push('filter: invert(1) !important;');
 
     const hexMatch = /#[0-9a-f]{3,8}\b/i.exec(spec)?.[0];
     const namedColor = Object.entries(COLOR_KEYWORDS).find(([name]) =>
@@ -1885,26 +2020,35 @@ export function applyCustomElementStyle(
     const pickedColor = hexMatch ?? namedColor;
     if (pickedColor) {
       if (/\b(bg|background|fill box|backdrop)\b/.test(lower)) {
-        decls.push(`background-color: ${pickedColor} !important;`);
+        boxDecls.push(`background-color: ${pickedColor} !important;`);
       } else {
         recolor = pickedColor;
-        decls.push(`color: ${pickedColor} !important;`);
+        textDecls.push(`color: ${pickedColor} !important;`);
       }
     }
   }
 
   if (transforms.length > 0) {
-    decls.push(`transform: ${transforms.join(' ')} !important;`);
+    boxDecls.push(`transform: ${transforms.join(' ')} !important;`);
+    boxDecls.push('transform-origin: center center !important;');
     if (isSvg) {
-      decls.push('transform-box: fill-box !important;');
-      decls.push('transform-origin: center !important;');
+      boxDecls.push('transform-box: fill-box !important;');
+    } else if (isInlineTag) {
+      boxDecls.push('display: inline-block !important;');
     }
   }
 
-  if (decls.length === 0) return null;
+  if (boxDecls.length === 0 && textDecls.length === 0) return null;
 
-  const rules: string[] = [`${scope} { ${decls.join(' ')} }`];
-  if (recolor && isSvg && hasElem) {
+  const rules: string[] = [];
+  if (boxDecls.length > 0) {
+    const boxScope = hasElem ? scope : `${scope} > *`;
+    rules.push(`${boxScope} { ${boxDecls.join(' ')} }`);
+  }
+  if (textDecls.length > 0) {
+    rules.push(`${scope}, ${scope} * { ${textDecls.join(' ')} }`);
+  }
+  if (recolor && (isSvg || !hasElem)) {
     rules.push(
       `${scope} [stroke]:not([stroke="none"]) { stroke: ${recolor} !important; }`,
       `${scope} [fill]:not([fill="none"]) { fill: ${recolor} !important; }`,
@@ -2641,8 +2785,10 @@ export function applyReelNoteLocal(
     css: nextScene.css,
   };
 
-  // 5. Corner tag (empty string removes it).
-  if (out.field === 'tag' && out.to !== undefined) {
+  // 5. Corner tag (empty string removes it). Never write CSS declarations into the tag!
+  const effectiveField = isMisroutedStyleEdit(out.field, to, opts.noteText) ? 'style' : out.field;
+
+  if (effectiveField === 'tag' && out.to !== undefined) {
     if (to === '' && nextScene.tag) {
       const rest = { ...nextScene };
       delete rest.tag;
@@ -2661,7 +2807,7 @@ export function applyReelNoteLocal(
 
   if (
     nextScene.content.template === 'custom' &&
-    out.field === 'style' &&
+    effectiveField === 'style' &&
     to
   ) {
     const styled = applyCustomElementStyle(nextScene.content, to, anyElement);
@@ -2671,7 +2817,7 @@ export function applyReelNoteLocal(
     }
   } else if (
     nextScene.content.template === 'custom' &&
-    out.field === 'icon' &&
+    effectiveField === 'icon' &&
     (to === '' || /^(none|remove|off)$/i.test(to)) &&
     primaryElement
   ) {
@@ -2682,17 +2828,17 @@ export function applyReelNoteLocal(
     }
   } else if (
     nextScene.content.template === 'custom' &&
-    out.field &&
-    (out.field === 'replace' ||
-      out.field === 'title' ||
-      out.field === 'kicker' ||
-      out.field === 'sub' ||
-      out.field === 'value' ||
-      out.field === 'remove_item')
+    effectiveField &&
+    (effectiveField === 'replace' ||
+      effectiveField === 'title' ||
+      effectiveField === 'kicker' ||
+      effectiveField === 'sub' ||
+      effectiveField === 'value' ||
+      effectiveField === 'remove_item')
   ) {
     const customEdit = applyCustomTextEdit(
       nextScene.content,
-      out.field,
+      effectiveField,
       from,
       to,
       opts.circledTexts,
@@ -2701,7 +2847,7 @@ export function applyReelNoteLocal(
       nextContent = customEdit.next;
       changed = true;
     }
-  } else if (out.field === 'title' && to) {
+  } else if (effectiveField === 'title' && to) {
     const key = (['title', 'headline', 'text', 'keyword', 'label', 'name'] as const).find(
       (k) => k in nextContent,
     );
@@ -2723,7 +2869,7 @@ export function applyReelNoteLocal(
         changed = true;
       }
     }
-  } else if (out.field === 'kicker' && out.to !== undefined) {
+  } else if (effectiveField === 'kicker' && out.to !== undefined) {
     const key = (['kicker', 'label', 'top', 'verb', 'accent'] as const).find((k) => k in nextContent);
     if (to === '' && key && (key === 'kicker' || key === 'top' || key === 'accent') && nextContent[key]) {
       const copy = { ...nextContent };
@@ -2752,7 +2898,7 @@ export function applyReelNoteLocal(
       nextContent = { ...nextContent, top: fit(to, 28) };
       changed = true;
     }
-  } else if (out.field === 'sub' && out.to !== undefined) {
+  } else if (effectiveField === 'sub' && out.to !== undefined) {
     const key = (['sub', 'suffix', 'body', 'button', 'doneTitle', 'task'] as const).find(
       (k) => k in nextContent,
     );
@@ -2778,7 +2924,7 @@ export function applyReelNoteLocal(
       nextContent = { ...nextContent, sub: fit(to, 80) };
       changed = true;
     }
-  } else if (out.field === 'value' && to) {
+  } else if (effectiveField === 'value' && to) {
     if (nextScene.content.template === 'counter') {
       const patched = applyCounterValuePatch(nextContent, to);
       if (patched.changed) {
@@ -2815,7 +2961,7 @@ export function applyReelNoteLocal(
         changed = true;
       }
     }
-  } else if (out.field === 'replace' && from && out.to !== undefined) {
+  } else if (effectiveField === 'replace' && from && out.to !== undefined) {
     const pairs = splitReplacementPairs(from, to);
     let applied = 0;
     for (const [f, t] of pairs) {
@@ -2896,25 +3042,25 @@ export function applyReelNoteLocal(
     } else {
       return { changed: false, escalate: true, scene: ctx.scene, captions: [], message: msg };
     }
-  } else if (out.field === 'add_item' && to) {
+  } else if (effectiveField === 'add_item' && to) {
     const added = applyAddItem(nextScene, to);
     if (added) {
       nextContent = added as Record<string, unknown>;
       changed = true;
     }
-  } else if (out.field === 'remove_item' && (from || to)) {
+  } else if (effectiveField === 'remove_item' && (from || to)) {
     const removed = applyRemoveItem(nextScene, from || to);
     if (removed) {
       nextContent = removed as Record<string, unknown>;
       changed = true;
     }
-  } else if (out.field === 'icon' && out.to !== undefined) {
+  } else if (effectiveField === 'icon' && out.to !== undefined) {
     const updated = applyIconEdit(nextScene, to, from);
     if (updated) {
       nextContent = updated as Record<string, unknown>;
       changed = true;
     }
-  } else if (out.field === 'style' && to) {
+  } else if (effectiveField === 'style' && to) {
     const toggled = applyStyleToggle(nextScene, to);
     if (toggled) {
       nextContent = toggled as Record<string, unknown>;
@@ -2939,7 +3085,7 @@ export function applyReelNoteLocal(
 
   // 7. Hook text on scene 1 (only when the reel shows a hook; empty string removes it).
   let nextHook: string | null | undefined;
-  if (out.field === 'hook' && opts.hook !== undefined && out.to !== undefined) {
+  if (effectiveField === 'hook' && opts.hook !== undefined && out.to !== undefined) {
     if (to === '') {
       nextHook = null;
       changed = true;

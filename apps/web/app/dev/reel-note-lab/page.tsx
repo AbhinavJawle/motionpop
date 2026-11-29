@@ -23,19 +23,22 @@ import { editorStore } from '@/lib/stores/editor';
  */
 
 const CUSTOM_HTML =
-  '<div class="scene"><p class="kicker">INSIDE STORY</p><h1>Inside the <em>White</em> House</h1>' +
+  '<div class="scene"><p class="kicker">INSIDE STORY</p>' +
+  '<svg class="spark" viewBox="0 0 48 48" width="56" height="56"><polygon points="24,4 30,18 44,24 30,30 24,44 18,30 4,24 18,18" fill="currentColor" stroke="currentColor" stroke-width="2"/></svg>' +
+  '<h1>Inside the <em>White</em> House</h1>' +
   '<div class="stat"><span class="count">0%</span><span class="unit">of rooms restored</span></div>' +
-  '<div class="badges"><span class="pill">SOUTH PORTICO</span><span class="pill">EST. 1800</span></div>' +
+  '<div class="badges"><span class="pill"><svg viewBox="0 0 16 16" width="14" height="14" style="vertical-align:-2px;margin-right:6px"><circle cx="8" cy="8" r="6" fill="currentColor"/></svg>SOUTH PORTICO</span><span class="pill">EST. 1800</span></div>' +
   '<svg class="map" viewBox="0 0 200 60" width="420" height="126"><rect x="2" y="2" width="196" height="56" rx="8" fill="none" stroke="currentColor" stroke-width="2"/>' +
   '<text x="100" y="38" text-anchor="middle" font-size="20" fill="currentColor">WEST WING</text></svg></div>';
 
 const CUSTOM_CSS =
-  '.scene{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:calc(var(--u)*4);color:var(--ink);background:var(--bg);font-family:var(--body);text-align:center}' +
+  '.scene{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:calc(var(--u)*3.5);color:var(--ink);background:var(--bg);font-family:var(--body);text-align:center}' +
   '.kicker{font-size:calc(var(--u)*3.4);letter-spacing:.2em;color:var(--muted);margin:0}' +
-  'h1{font-family:var(--display);font-size:calc(var(--u)*9);margin:0;line-height:1}' +
-  '.stat{display:flex;flex-direction:column;align-items:center}.count{font-size:calc(var(--u)*16);font-weight:700;color:var(--accent)}' +
+  '.spark{color:var(--accent);flex:none}' +
+  'h1{font-family:var(--display);font-size:calc(var(--u)*9);font-weight:800;margin:0;line-height:1}' +
+  '.stat{display:flex;flex-direction:column;align-items:center}.count{font-size:calc(var(--u)*15);font-weight:700;color:var(--accent)}' +
   '.unit{font-size:calc(var(--u)*3.6)}.badges{display:flex;gap:calc(var(--u)*2)}' +
-  '.pill{border:2px solid var(--ink);border-radius:999px;padding:calc(var(--u)*1) calc(var(--u)*3);font-size:calc(var(--u)*3.4)}';
+  '.pill{display:inline-flex;align-items:center;border:2px solid var(--ink);border-radius:999px;padding:calc(var(--u)*1) calc(var(--u)*3);font-size:calc(var(--u)*3.4)}';
 
 const CUSTOM_SCRIPT =
   "const c = root.querySelector('.count');\n" +
@@ -170,7 +173,20 @@ export default function ReelNoteLabPage() {
       });
     };
 
-    void loadReelCustomAssets().then((a) => {
+    void Promise.all([
+      loadReelCustomAssets(),
+      fetch('/api/composition/reel-fonts')
+        .then((r) => (r.ok ? r.text() : ''))
+        .then((cssText) => {
+          if (!cssText || document.getElementById('reel-lab-fonts')) return;
+          const st = document.createElement('style');
+          st.id = 'reel-lab-fonts';
+          st.textContent = cssText;
+          document.head.append(st);
+          return document.fonts.ready;
+        })
+        .catch(() => undefined),
+    ]).then(([a]) => {
       assets = a;
       mount();
     });

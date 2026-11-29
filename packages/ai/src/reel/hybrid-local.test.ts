@@ -1268,5 +1268,72 @@ describe('reel.note.local surgical edits (audit 2026-11-28)', () => {
     expect(det?.scene.content).toEqual(headline.content);
     expect(det?.scene.css).toContain('scale(0.8)');
     expect(det?.scene.css).toContain('font-weight: 400 !important;');
+
+    // Exact IMG_4118.jpg regression: Nano misroutes CSS into `field: "title"` or `field: "replace"`!
+    const misroutedTitle = applyReelNoteLocal(
+      ctxOf(headline),
+      {
+        action: 'edit',
+        field: 'title',
+        to: 'font-size: smaller; font-weight: normal',
+        message: 'Made smaller and not bold',
+      },
+      { noteText: 'make it smaller and not bold' },
+    );
+    expect(misroutedTitle.changed).toBe(true);
+    expect(misroutedTitle.scene.content).toEqual(headline.content);
+    expect(misroutedTitle.scene.css).toContain('scale(0.8)');
+    expect(misroutedTitle.scene.css).toContain('font-weight: 400 !important;');
+
+    const misroutedReplace = applyReelNoteLocal(
+      ctxOf(headline),
+      {
+        action: 'edit',
+        field: 'replace',
+        from: 'AI edits your reel',
+        to: 'transform: scale(0.8)',
+        message: 'Made smaller',
+      },
+      { noteText: 'make it smaller' },
+    );
+    expect(misroutedReplace.changed).toBe(true);
+    expect(misroutedReplace.scene.content).toEqual(headline.content);
+    expect(misroutedReplace.scene.css).toContain('scale(0.8)');
+
+    // Literal colons in real text edits ("Step 1: Go", "3:00 PM") are NOT treated as CSS!
+    const literalColon = applyReelNoteLocal(
+      ctxOf(headline),
+      { action: 'edit', field: 'title', to: 'Step 1: Go', message: 'Updated title' },
+      { noteText: 'change title to Step 1: Go' },
+    );
+    expect(literalColon.changed).toBe(true);
+    expect((literalColon.scene.content as { title: string }).title).toBe('Step 1: Go');
+    expect(literalColon.scene.css).toBeUndefined();
+
+    // Custom scenes: misrouted CSS in `field: "title"` scales proportionally + unbolds descendants,
+    // and plain English `"not bold"` produces 400 (never 800)!
+    const customTarget = [
+      { selector: '#mp-scene > div:nth-child(1) > h1:nth-child(2)', kind: 'text' as const, label: 'h1 "Title"' },
+    ];
+    const customMisrouted = applyReelNoteLocal(
+      ctxOf(custom),
+      { action: 'edit', field: 'title', to: 'font-size: smaller; font-weight: normal', message: 'Styled' },
+      { circledElements: customTarget, noteText: 'make it smaller and not bold' },
+    );
+    expect(customMisrouted.changed).toBe(true);
+    const customNext = customMisrouted.scene.content as Extract<ReelScene['content'], { template: 'custom' }>;
+    expect(customNext.html).toBe((custom.content as Extract<ReelScene['content'], { template: 'custom' }>).html);
+    expect(customNext.css).toContain('transform: scale(0.8) !important;');
+    expect(customNext.css).toContain(`${customTarget[0]!.selector}, ${customTarget[0]!.selector} * { font-weight: 400 !important; }`);
+
+    const customNotBold = applyReelNoteLocal(
+      ctxOf(custom),
+      { action: 'edit', field: 'style', to: 'not bold', message: 'Unbolded' },
+      { circledElements: customTarget, noteText: 'not bold' },
+    );
+    expect(customNotBold.changed).toBe(true);
+    const customNotBoldCss = (customNotBold.scene.content as Extract<ReelScene['content'], { template: 'custom' }>).css;
+    expect(customNotBoldCss).toContain('font-weight: 400 !important;');
+    expect(customNotBoldCss).not.toContain('font-weight: 800');
   });
 });

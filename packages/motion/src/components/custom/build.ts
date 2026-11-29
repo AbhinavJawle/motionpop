@@ -58,18 +58,18 @@ const SAFE_MATH: Readonly<Record<string, unknown>> = Object.freeze(
  */
 export const CUSTOM_ALLOW_FLAG = '__MP_ALLOW_CUSTOM__';
 
-/** Prefixes every selector with the graphic's scope class; `:root`, `html`, `body` become it. */
+/** Prefixes every selector with the graphic's scope class; `:root`, `html`, `body`, `#mp-scene` stay rooted properly. */
 export function scopeCss(css: string, scope: string): string {
   return css.replace(/(^|})\s*([^{}]+)\{/g, (_m, close: string, selectors: string) => {
     const scoped = selectors
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean)
-      .map((s) =>
-        /^(:root|html|body)$/.test(s)
-          ? `.${scope}`
-          : `.${scope} ${s.replace(/^(:root|html|body)\s+/, '')}`,
-      )
+      .map((s) => {
+        if (/^(:root|html|body|#mp-scene)$/.test(s)) return `.${scope}`;
+        if (/^#mp-scene(?:\s|>|$)/.test(s)) return s;
+        return `.${scope} ${s.replace(/^(:root|html|body)\s+/, '')}`;
+      })
       .join(', ');
     return `${close}\n${scoped} {`;
   });

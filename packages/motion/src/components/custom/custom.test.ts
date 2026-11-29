@@ -66,9 +66,17 @@ describe('custom graphic (spec 15)', () => {
     expect(() => mount('const seek = 1; return {};')).toThrow(/seek/);
   });
 
-  it('scopes every selector to the graphic', () => {
+  it('scopes every selector to the graphic and keeps #mp-scene child paths intact', () => {
     expect(scopeCss('body { color: red }\n.a, .b span { x: 1 }', 'mpc-1')).toBe(
       '\n.mpc-1 { color: red }\n.mpc-1 .a, .mpc-1 .b span { x: 1 }',
+    );
+    expect(
+      scopeCss(
+        '#mp-scene > div:nth-child(1) > svg:nth-child(2) { display: none !important; }\n#mp-scene, #mp-scene * { font-weight: 400 !important; }',
+        'mpc-1',
+      ),
+    ).toBe(
+      '\n#mp-scene > div:nth-child(1) > svg:nth-child(2) { display: none !important; }\n.mpc-1, #mp-scene * { font-weight: 400 !important; }',
     );
   });
 });
