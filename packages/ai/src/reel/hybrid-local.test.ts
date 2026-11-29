@@ -1378,5 +1378,29 @@ describe('reel.note.local surgical edits (audit 2026-11-28)', () => {
     expect(builtInTitleOnly.scene.css).not.toContain(
       `[data-reel-scene="${headline.id}"] [data-reel-part="graphic"] * {`,
     );
+
+    // Style-property removal ("remove bold", "remove border") must NEVER hide the element itself!
+    const removeBold = applyReelNoteLocal(
+      ctxOf(custom),
+      { action: 'edit', field: 'remove', from: 'bold', message: 'Removed bold' },
+      { circledElements: customTarget, noteText: 'remove bold' },
+    );
+    expect(removeBold.changed).toBe(true);
+    const removeBoldCss = (removeBold.scene.content as Extract<ReelScene['content'], { template: 'custom' }>).css;
+    expect(removeBoldCss).toContain('font-weight: 400 !important;');
+    expect(removeBoldCss).not.toContain('display: none');
+
+    const removeBorder = tryDeterministicReelNote(ctxOf(custom), 'remove the border', {
+      circledElements: customTarget,
+    });
+    expect(removeBorder?.changed).toBe(true);
+    const removeBorderCss = (removeBorder!.scene.content as Extract<ReelScene['content'], { template: 'custom' }>).css;
+    expect(removeBorderCss).toContain('border: none !important;');
+    expect(removeBorderCss).not.toContain('display: none');
+
+    // Named color fallback ("make it coral") works even if Nano escalates!
+    const coralDet = tryDeterministicReelNote(ctxOf(headline), 'make it coral');
+    expect(coralDet?.changed).toBe(true);
+    expect(coralDet?.scene.css).toContain('#ff6a3d');
   });
 });

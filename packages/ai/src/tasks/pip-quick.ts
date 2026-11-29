@@ -58,7 +58,7 @@ export const PIP_QUICK_SYSTEM_V1 = `You are Pip's fast on-device planner (Gemini
 
 ALWAYS handle direct edits locally with escalate=false (you may combine up to 4 steps):
 - Reel look: action="setReelLook", choice="mono" | "cream" (only when Reel=yes).
-- Captions (reel or video): action="setCaptions", choice="on" | "off" | "pop" | "clean" | "boxed".
+- Captions (reel or video): action="setCaptions", choice="on" | "off" | "pop" | "clean" | "boxed" | "editorial".
 - Reel accent colour/gradient: action="setReelTheme", choice="soft" | "bold" | "plain", instruction="#RRGGBB" or "#RRGGBB #RRGGBB" or color name like "purple" / "coral" (only when Reel=yes).
 - Sound effects: action="setSound", choice="on" | "off" | "louder" | "quieter" | "clear".
 - Background music: action="setMusic", choice="none" | "calm-pad" | "steady-pulse".
@@ -232,9 +232,9 @@ export function pipQuickToModelOutput(out: PipQuickOutput): PipModelOutput | nul
       // from `choice`. Accept hexes or natural colour names from either field.
       const hexes = extractThemeHexes(`${rawInstruction} ${rawChoice}`);
       if (hexes.length === 0) continue;
-      const bg = /\bbold\b/i.test(rawChoice)
+      const bg = /\bbold\b/i.test(`${rawChoice} ${rawInstruction}`)
         ? 'bold'
-        : /\bplain\b/i.test(rawChoice)
+        : /\bplain\b/i.test(`${rawChoice} ${rawInstruction}`)
           ? 'plain'
           : 'soft';
       steps.push({

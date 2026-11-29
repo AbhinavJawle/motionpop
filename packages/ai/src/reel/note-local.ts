@@ -1500,16 +1500,25 @@ function applyStyleToggle(scene: ReelScene, rawTo: string): ReelScene['content']
         delete copy.accent;
         return copy;
       }
-      // Never write CSS declarations or visual style words ("font-size: smaller", "transform:scale(0.8)") into visible accent text!
+      // Never write CSS declarations or visual style words ("font-size: smaller", "make it coral") into accent!
       if (looksLikeVisualStyleSpec(rawTo)) return null;
       const accent = fit(rawTo, 40);
-      if (accent && accent !== c.accent) return { ...c, accent };
+      // An accent only highlights words that actually appear in `c.title`; otherwise treat as style/miss.
+      const titleLower = c.title.toLowerCase();
+      const matchesTitle = accent
+        .toLowerCase()
+        .split(/\s+/)
+        .some((w) => w.length > 0 && titleLower.includes(w));
+      if (accent && matchesTitle && accent !== c.accent) return { ...c, accent };
       return null;
     }
     case 'quote': {
       if (looksLikeVisualStyleSpec(rawTo)) return null;
       const hl = fit(rawTo, 24);
-      if (!hl || c.highlight.includes(hl) || c.highlight.length >= 4) return null;
+      const quoteText = c.lines.map((l) => l.text).join(' ').toLowerCase();
+      if (!hl || !quoteText.includes(hl.toLowerCase()) || c.highlight.includes(hl) || c.highlight.length >= 4) {
+        return null;
+      }
       return { ...c, highlight: [...c.highlight, hl] };
     }
     default:
@@ -1764,6 +1773,8 @@ function parseFontSizeOverride(val: string): { transform?: string; fontSize?: st
   return null;
 }
 
+const COLOR_WORD_RE = new RegExp(`\\b(?:${Object.keys(COLOR_KEYWORDS).join('|')})\\b`, 'i');
+
 function looksLikeVisualStyleSpec(raw: string): boolean {
   const s = raw.trim().toLowerCase();
   if (!s) return false;
@@ -1777,7 +1788,7 @@ function looksLikeVisualStyleSpec(raw: string): boolean {
   ) {
     return true;
   }
-  return Object.prototype.hasOwnProperty.call(COLOR_KEYWORDS, s);
+  return COLOR_WORD_RE.test(s);
 }
 
 /** Surgically hides a single circled element inside a built-in scene via its relative graphic selector. */
@@ -2483,6 +2494,27 @@ function clearedSpeakerScene(scene: ReelScene): ReelScene | null {
   return parsed.success ? parsed.data : null;
 }
 
+/** Style-removal phrases ("remove bold", "remove the border", "remove shadow") that MUST map to CSS overrides, never `display: none`. */
+function styleRemovalSpec(raw: string): string | null {
+  const s = raw
+    .trim()
+    .toLowerCase()
+    .replace(/^(?:remove|delete|hide|clear|drop|get rid of|no)\s+(?:the\s+|this\s+|that\s+)?/, '')
+    .trim();
+  if (!s) return null;
+  if (/^(?:bold|boldness|bold\s+weight|heavy\s+weight)$/.test(s)) return 'font-weight: 400';
+  if (/^(?:italic|italics)$/.test(s)) return 'font-style: normal';
+  if (/^(?:border|outline|stroke\s+border|frame\s+border)$/.test(s)) return 'border: none';
+  if (/^(?:shadow|drop\s+shadow|box\s+shadow|glow|neon\s+glow)$/.test(s)) {
+    return 'box-shadow: none; filter: none';
+  }
+  if (/^(?:underline|text\s+decoration)$/.test(s)) return 'text-decoration: none';
+  if (/^(?:background|bg|background\s+color|fill\s+box)$/.test(s)) {
+    return 'background-color: transparent';
+  }
+  return null;
+}
+
 /**
  * Applies a validated `reel.note.local` answer onto `ctx.scene`, verifying the resulting scene
  * against `ReelSceneSchema`. Any invalid or empty edit signals `escalate: true` so the caller can
@@ -2512,8 +2544,39 @@ export function applyReelNoteLocal(
   const primaryBuiltInElement = opts.circledElements?.find((e) => SAFE_BUILTIN_SELECTOR_RE.test(e.selector));
   const anyElement = primaryElement ?? primaryBuiltInElement ?? opts.circledElements?.[0];
 
-  // 1. Explicit removal (`field: 'remove'`): surgical sub-element removal first, whole graphic only when asked.
+  // 1. Explicit removal (`field: 'remove'`): first check CSS style-property removals ("remove bold",
+  // "remove border", "remove shadow") so they NEVER hide the element itself; then surgical removal.
   if (out.field === 'remove') {
+    const styleRemoveCss =
+      styleRemovalSpec(from) ??
+      styleRemovalSpec(to) ??
+      (opts.noteText ? styleRemovalSpec(opts.noteText) : null);
+    if (styleRemoveCss) {
+      if (nextScene.content.template === 'custom') {
+        const styled = applyCustomElementStyle(nextScene.content, styleRemoveCss, anyElement);
+        if (styled) {
+          const parsed = ReelSceneSchema.safeParse({ ...nextScene, content: styled });
+          if (parsed.success) {
+            return { changed: true, escalate: false, scene: parsed.data, captions: [], message: msg };
+          }
+        }
+      } else {
+        const circled = (opts.circledTexts ?? []).map((t) => t.trim()).filter(Boolean);
+        const broadCircle = circled.length >= 2 && circledCoversScene(nextScene, circled);
+        const styled = applyBuiltInSceneStyle(
+          nextScene,
+          styleRemoveCss,
+          broadCircle ? undefined : primaryBuiltInElement,
+        );
+        if (styled) {
+          const parsed = ReelSceneSchema.safeParse(styled);
+          if (parsed.success) {
+            return { changed: true, escalate: false, scene: parsed.data, captions: [], message: msg };
+          }
+        }
+      }
+      return { changed: false, escalate: true, scene: ctx.scene, captions: [], message: msg };
+    }
     const target = to.toLowerCase();
     const fromLower = from.toLowerCase();
     if (target === 'tag') {
@@ -3254,6 +3317,19 @@ export function tryDeterministicReelNote(
     return res.changed && !res.escalate ? res : null;
   };
 
+  // Style-property removal ("remove bold", "remove border", "remove shadow", "remove italic"):
+  // must run BEFORE generic text/element removal so it never hides the element itself!
+  const directStyleRemoval = styleRemovalSpec(lower);
+  if (directStyleRemoval && /^(remove|delete|hide|clear|drop|get rid of|no)\b/.test(lower)) {
+    const styled = attempt({
+      action: 'edit',
+      field: 'style',
+      to: directStyleRemoval,
+      message: 'Updated visual style',
+    });
+    if (styled) return styled;
+  }
+
   // Explicit part removals: tag, hook, kicker, subtitle, strike/red X, icon/symbol/emoji.
   if (/^(remove|delete|hide|clear|drop|get rid of)\s+(this\s+|the\s+|that\s+)?(corner\s+)?tag$/.test(lower)) {
     return attempt({ action: 'edit', field: 'remove', to: 'tag', message: 'Removed the tag' });
@@ -3439,7 +3515,7 @@ export function tryDeterministicReelNote(
   if (
     (canStyleCustom || ctx.scene.content.template !== 'custom') &&
     !/\b(say|says|read|reads|write|rewrite|replace|rename)\b/.test(lower) &&
-    /\b(smaller|bigger|larger|huge|tiny|bold|unbold|normal weight|italic|uppercase|lowercase|move\s+(?:it\s+)?(?:up|down|left|right)|shift\s+(?:it\s+)?(?:up|down|left|right)|nudge\s+(?:it\s+)?(?:up|down|left|right)|rotate|tilt|flip|fade|faded|dim|subtle|glow|shadow|no border|borderless|hide border|remove border|rounded|pill|invert|color|#[0-9a-f]{3,8})\b/.test(
+    /\b(smaller|bigger|larger|huge|tiny|bold|unbold|normal weight|regular weight|italic|uppercase|lowercase|move\s+(?:it\s+)?(?:up|down|left|right)|shift\s+(?:it\s+)?(?:up|down|left|right)|nudge\s+(?:it\s+)?(?:up|down|left|right)|rotate|tilt|flip|fade|faded|dim|subtle|glow|shadow|no border|borderless|hide border|remove border|rounded|pill|invert|color|#[0-9a-f]{3,8}|red|crimson|coral|orange|amber|gold|yellow|lime|green|emerald|mint|teal|cyan|sky|blue|navy|indigo|purple|violet|magenta|pink|rose|gray|grey|silver)\b/.test(
       lower,
     )
   ) {
