@@ -1,8 +1,10 @@
 'use client';
 
+import { Film } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { SampleVideoModal } from '@/components/intake/sample-video-modal';
 import { PipLoop } from '@/components/landing/pip-loop';
 import { btn, Bubble, paper, poster } from '@/components/paper/kit';
 import { toast } from '@/components/ui/toast';
@@ -36,6 +38,7 @@ export function EmptyCard({ drag, onWake }: { drag: CatchState; onWake: () => vo
   const router = useRouter();
   const catching = drag !== 'idle';
   const [busy, setBusy] = useState(false);
+  const [samplesOpen, setSamplesOpen] = useState(false);
 
   // One tap: the sample goes straight to the configure screen, like Start's sample button.
   const trySample = async () => {
@@ -71,13 +74,22 @@ export function EmptyCard({ drag, onWake }: { drag: CatchState; onWake: () => vo
               {C.empty.title}
             </h2>
             <p className="mt-5 max-w-[540px] text-[15px] leading-[1.65]">{C.empty.body}</p>
-            <div className="mt-8 flex flex-wrap items-center gap-4">
+            <div className="mt-8 flex flex-wrap items-center gap-3.5">
               <button
                 type="button"
                 onClick={() => router.push('/start')}
                 className={btn('ink', 'lg')}
               >
                 {C.empty.cta}
+              </button>
+              <button
+                type="button"
+                data-testid="empty-sample-videos"
+                onClick={() => setSamplesOpen(true)}
+                className={btn('flame', 'lg')}
+              >
+                <Film className="size-4" strokeWidth={2.2} aria-hidden />
+                Use sample videos
               </button>
               <button
                 type="button"
@@ -98,6 +110,7 @@ export function EmptyCard({ drag, onWake }: { drag: CatchState; onWake: () => vo
       <div className="hidden justify-center md:flex" aria-hidden>
         <PipLoop name="juggle" className="size-[300px] select-none" />
       </div>
+      <SampleVideoModal open={samplesOpen} onClose={() => setSamplesOpen(false)} />
     </section>
   );
 }

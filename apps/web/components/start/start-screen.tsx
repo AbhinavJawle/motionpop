@@ -1,20 +1,17 @@
 'use client';
 
 import { RecipeIdSchema, type Format } from '@motionpop/schemas';
-import { Mic, Upload } from 'lucide-react';
+import { Film, Mic, Sparkles, Upload } from 'lucide-react';
+import { SamplePromptPicker } from '@/components/intake/sample-prompt-picker';
+import { SampleVideoModal } from '@/components/intake/sample-video-modal';
 import { btn, paper, PaperPage, poster } from '@/components/paper/kit';
-import { motion } from 'motion/react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { toast } from '@/components/ui/toast';
 import { cn } from '@/lib/cn';
 import { START_COPY as C } from '@/lib/dashboard/copy';
-import {
-  CONFIGURE,
-  handOffFile,
-  handOffFiles,
-  handOffSample,
-} from '@/lib/intake/hand-off';
+import { CONFIGURE, handOffFile, handOffFiles, handOffSample } from '@/lib/intake/hand-off';
+import type { SampleGraphicPrompt } from '@/lib/intake/samples';
 import { handOffSingle, SINGLE_MAX_CHARS } from '@/lib/intake/single';
 import { useStartDraft } from '@/lib/intake/use-start-draft';
 import { ProjectTopBar } from './project-top-bar';
@@ -39,6 +36,8 @@ export function StartScreen() {
   const search = useSearchParams();
   const [draft, update] = useStartDraft();
   const [busy, setBusy] = useState(false);
+  const [samplesOpen, setSamplesOpen] = useState(false);
+  const focusGraphic = search.get('mode') === 'graphic';
 
   // `?style=`, `?recipe=`, and `?skill=` from `/styles`, `/recipes`, or `/skills` preselect the draft (spec 11, 40, 43).
   const style = search.get('style');
@@ -87,24 +86,42 @@ export function StartScreen() {
                 files.length === 1 ? handOffFile(files[0]!, draft) : handOffFiles(files, draft),
               )
             }
+            onOpenSamples={() => setSamplesOpen(true)}
             onSample={() => void go(() => handOffSample(draft))}
           />
           <ScriptCard initial={search.get('text') ?? readScriptDraft()} />
         </div>
-        <div className="mt-12 flex flex-col items-start gap-3 border-t-2 border-ink pt-8">
+        <div className="mt-12 border-t-2 border-ink pt-8">
           <SingleGraphic
             busy={busy}
+            autoFocus={focusGraphic}
             initialFormat={draft.format}
-            onMake={(prompt, format) =>
+            onMake={(prompt, format, sample) =>
               void go(
-                () => handOffSingle(prompt, { ...draft, format, formatChosen: true }),
+                () =>
+                  handOffSingle(
+                    prompt,
+                    {
+                      ...draft,
+                      format,
+                      formatChosen: true,
+                      ...(sample
+                        ? {
+                            userSkillId: sample.skillId,
+                            styleId: sample.styleId,
+                            recipeId: sample.recipeId,
+                          }
+                        : {}),
+                    },
+                    sample?.look ?? 'mono',
+                  ),
                 CONFIGURE,
               )
             }
           />
-          <p className="text-[12px] text-black/55">{C.singleFoot}</p>
         </div>
       </main>
+      <SampleVideoModal open={samplesOpen} onClose={() => setSamplesOpen(false)} draft={draft} />
     </PaperPage>
   );
 }
@@ -176,10 +193,12 @@ function RecordCard({ onStart }: { onStart: () => void }) {
 function UploadCard({
   busy,
   onFiles,
+  onOpenSamples,
   onSample,
 }: {
   busy: boolean;
   onFiles: (files: File[]) => void;
+  onOpenSamples: () => void;
   onSample: () => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
@@ -246,14 +265,26 @@ function UploadCard({
           }}
         />
       </div>
-      <button
-        type="button"
-        disabled={busy}
-        onClick={onSample}
-        className={cn(paper.link, 'mt-4 disabled:opacity-50')}
-      >
-        {C.upload.sample}
-      </button>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5">
+        <button
+          type="button"
+          data-testid="start-sample-videos"
+          disabled={busy}
+          onClick={onOpenSamples}
+          className={btn('flame', 'sm', false, 'disabled:opacity-50')}
+        >
+          <Film className="size-3.5" strokeWidth={2.2} aria-hidden />
+          Use sample videos (4)
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onSample}
+          className={cn(paper.link, 'text-[12px] disabled:opacity-50')}
+        >
+          {C.upload.sample}
+        </button>
+      </div>
     </Card>
   );
 }
@@ -304,63 +335,64 @@ const GRAPHIC_FORMATS: readonly Format[] = ['16:9', '9:16', '1:1'];
  */
 function SingleGraphic({
   busy,
+  autoFocus,
   initialFormat,
   onMake,
 }: {
   busy: boolean;
+  autoFocus: boolean;
   initialFormat: Format;
-  onMake: (prompt: string, format: Format) => void;
+  onMake: (prompt: string, format: Format, sample: SampleGraphicPrompt | null) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const sectionRef = useRef<HTMLElement>(null);
+  const promptRef = useRef<HTMLTextAreaElement>(null);
   const [prompt, setPrompt] = useState('');
   const [format, setFormat] = useState<Format>(initialFormat);
+  const [selectedSample, setSelectedSample] = useState<SampleGraphicPrompt | null>(null);
   const trimmed = prompt.trim();
   const tooLong = trimmed.length > SINGLE_MAX_CHARS;
-  if (!open) {
-    return (
-      <button type="button" onClick={() => setOpen(true)} className={paper.link}>
-        {C.single}
-      </button>
-    );
-  }
+
+  useEffect(() => {
+    if (!autoFocus) return;
+    sectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    promptRef.current?.focus();
+  }, [autoFocus]);
+
   const submit = () => {
     if (busy || trimmed.length === 0 || tooLong) return;
-    onMake(trimmed, format);
+    onMake(trimmed, format, selectedSample);
   };
+
+  const handleSelectSample = (sample: SampleGraphicPrompt) => {
+    setSelectedSample(sample);
+    setPrompt(sample.prompt);
+    setFormat(sample.format);
+    promptRef.current?.focus();
+  };
+
   return (
-    <motion.form
-      initial={{ opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      onSubmit={(e) => {
-        e.preventDefault();
-        submit();
-      }}
-      className="flex w-full max-w-[680px] flex-col items-start gap-2.5"
+    <section
+      ref={sectionRef}
+      id="motion-graphics"
+      data-testid="start-motion-graphics"
+      className="rounded-[16px] border-2 border-ink bg-paper p-6 shadow-[6px_6px_0_#000] sm:p-7"
     >
-      <div className={cn(paper.field, 'flex w-full items-center gap-2 p-1.5 pl-4')}>
-        <input
-          autoFocus
-          value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') setOpen(false);
-          }}
-          aria-label="Describe the motion graphic"
-          placeholder="Editorial paper-collage explainer on how global shipping lanes work"
-          maxLength={SINGLE_MAX_CHARS}
-          className="h-9 flex-1 bg-transparent text-[14px] outline-none placeholder:text-black/45"
-        />
-        <button
-          type="submit"
-          disabled={busy || trimmed.length === 0 || tooLong}
-          className={btn('ink', 'sm')}
-        >
-          Make it
-        </button>
-      </div>
-      <div className="flex flex-wrap items-center gap-3 text-[11px]">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <span className="inline-flex items-center gap-1.5 rounded-full border-[1.5px] border-ink bg-[#fde68a] px-2.5 py-0.5 font-mono text-[10px] font-semibold tracking-[0.06em] text-ink uppercase">
+            <Sparkles className="size-3" strokeWidth={2.2} aria-hidden />
+            Standalone Motion Graphics · MP4 &amp; Alpha WebM
+          </span>
+          <h2 className={cn(poster, 'mt-2 text-[clamp(32px,4vw,44px)] leading-none')}>
+            {C.single}
+          </h2>
+          <p className="mt-1.5 text-[13px] text-black/65">
+            Describe any animated explainer, chart, math visual, or product reveal—or pick a sample
+            prompt below to copy it straight in.
+          </p>
+        </div>
         <div className="flex items-center gap-1" role="group" aria-label="Graphic aspect ratio">
-          <span className="mr-1 font-mono uppercase text-black/50">Format</span>
+          <span className="mr-1 font-mono text-[11px] uppercase text-black/50">Format</span>
           {GRAPHIC_FORMATS.map((f) => (
             <button
               key={f}
@@ -368,10 +400,10 @@ function SingleGraphic({
               aria-pressed={format === f}
               onClick={() => setFormat(f)}
               className={cn(
-                'rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors',
+                'rounded-md border-[1.5px] px-2.5 py-1 font-mono text-[11px] font-medium transition-colors',
                 format === f
                   ? 'border-ink bg-ink text-paper'
-                  : 'border-ink/30 bg-paper text-ink hover:border-ink',
+                  : 'border-ink/35 bg-paper text-ink hover:border-ink',
               )}
             >
               {f}
@@ -379,11 +411,68 @@ function SingleGraphic({
           ))}
         </div>
       </div>
-      <p className={cn('text-[11px] leading-[14px]', tooLong ? 'text-error' : 'text-black/55')}>
-        {tooLong
-          ? `Keep the prompt under ${SINGLE_MAX_CHARS} characters.`
-          : 'Next: choose your style (Paper Collage, Editorial, Newsprint, Dark Tech, or custom SKILL.md) and AI cutouts. Export MP4 or transparent WebM.'}
-      </p>
-    </motion.form>
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+        className="mt-5 flex flex-col gap-4"
+      >
+        <div className={cn(paper.field, 'flex flex-col gap-2 p-3 sm:flex-row sm:items-end')}>
+          <textarea
+            ref={promptRef}
+            rows={2}
+            value={prompt}
+            onChange={(e) => {
+              setPrompt(e.target.value);
+              if (selectedSample && e.target.value.trim() === '') setSelectedSample(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                submit();
+              }
+            }}
+            aria-label="Describe the motion graphic"
+            placeholder="Editorial paper-collage explainer on how global shipping lanes work…"
+            maxLength={SINGLE_MAX_CHARS}
+            className="min-h-[54px] w-full flex-1 resize-none bg-transparent px-1.5 py-1 text-[14px] leading-relaxed outline-none placeholder:text-black/45"
+          />
+          <button
+            type="submit"
+            disabled={busy || trimmed.length === 0 || tooLong}
+            className={btn('flame', 'md', false, 'shrink-0')}
+          >
+            <Sparkles className="size-4" strokeWidth={2.2} aria-hidden />
+            Make it
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+          <p className={cn(tooLong ? 'text-error' : 'text-black/60')}>
+            {tooLong
+              ? `Keep the prompt under ${SINGLE_MAX_CHARS} characters.`
+              : selectedSample
+                ? `Matched style: ${selectedSample.label} (${selectedSample.styleTag}) — edit the prompt if you like, then click Make it.`
+                : 'Next: fine-tune your visual style (Paper Collage, Cosmos Flat Vector, Visual Math, Keynote Launch, or custom SKILL.md) and export MP4 or transparent WebM.'}
+          </p>
+          {selectedSample && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedSample(null);
+                setPrompt('');
+              }}
+              className="font-mono text-[11px] underline underline-offset-4 hover:text-flame"
+            >
+              Clear selection
+            </button>
+          )}
+        </div>
+
+        <SamplePromptPicker selectedId={selectedSample?.id ?? null} onSelect={handleSelectSample} />
+      </form>
+    </section>
   );
 }

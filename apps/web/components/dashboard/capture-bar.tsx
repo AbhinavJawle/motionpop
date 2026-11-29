@@ -4,6 +4,7 @@ import { StartDraftSchema } from '@motionpop/schemas';
 import {
   Clapperboard,
   FileText,
+  Film,
   Layers,
   Mic,
   Palette,
@@ -16,6 +17,7 @@ import { motion } from 'motion/react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { SampleVideoModal } from '@/components/intake/sample-video-modal';
 import { btn } from '@/components/paper/kit';
 import { toast } from '@/components/ui/toast';
 import { audioStore } from '@/lib/audio/audio-store';
@@ -51,7 +53,7 @@ type Mode =
 
 const AI_QUICK_MODES = [
   { href: '/start', icon: Clapperboard, label: 'AI Talking-Head Reel', tone: '#8dbceb' },
-  { href: '/start', icon: Sparkles, label: 'AI Motion Graphics', tone: '#fde68a' },
+  { href: '/start?mode=graphic', icon: Sparkles, label: 'AI Motion Graphics', tone: '#fde68a' },
   { href: '/recipes', icon: Wand2, label: 'AI Director Recipes', tone: '#ddd6fe' },
   { href: '/styles', icon: Palette, label: 'AI Looks & Styles', tone: '#a7f3d0' },
   { href: '/skills', icon: Layers, label: 'AI Slot Skills', tone: '#ffffff' },
@@ -69,6 +71,7 @@ export const CaptureBar = forwardRef<CaptureBarHandle, object>(function CaptureB
   const input = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const [text, setText] = useState('');
+  const [samplesOpen, setSamplesOpen] = useState(false);
   const [mode, setMode] = useState<Mode>({ kind: 'idle' });
   const [elapsed, setElapsed] = useState(0);
   const [meter, setMeter] = useState<number[]>(() => Array<number>(METER_BARS).fill(0));
@@ -369,6 +372,17 @@ export const CaptureBar = forwardRef<CaptureBarHandle, object>(function CaptureB
       {/* Compact AI quick-launch modes strip */}
       <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="dashboard-sample-videos"
+            onClick={() => setSamplesOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border-[1.5px] border-ink bg-[#fef3c7] px-2.5 py-1 text-[11px] font-semibold text-ink shadow-[2px_2px_0_#000] transition-transform hover:-translate-y-px"
+          >
+            <span className="grid size-4 place-items-center rounded border border-ink bg-flame text-ink">
+              <Film className="size-2.5" strokeWidth={2.3} aria-hidden />
+            </span>
+            Use sample videos (4)
+          </button>
           {AI_QUICK_MODES.map((m) => {
             const Icon = m.icon;
             return (
@@ -392,6 +406,7 @@ export const CaptureBar = forwardRef<CaptureBarHandle, object>(function CaptureB
           MP4 · MOV · WebM · MP3 · WAV · M4A — drop anywhere
         </span>
       </div>
+      <SampleVideoModal open={samplesOpen} onClose={() => setSamplesOpen(false)} />
     </div>
   );
 });
