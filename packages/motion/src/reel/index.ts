@@ -3,10 +3,13 @@ export { mountReel, type ReelData, type ReelHandle } from './mount';
 export {
   customFrame,
   hitTestCustomIframe,
+  hitTestCustomIframeDetailed,
   inspectCustomScene,
   reelCustomDoc,
   reelCustomScene,
   type CustomContent,
+  type CustomHitElement,
+  type CustomHitResult,
   type CustomReport,
   type ReelCustomAssets,
   type ReelCustomScene,

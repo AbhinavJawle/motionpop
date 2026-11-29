@@ -267,6 +267,7 @@ export async function runReelNoteFix(
         hook: showsHook ? reel.hook : undefined,
         parts: seen.target.parts,
         circledTexts: seen.target.texts,
+        circledElements: seen.target.elements,
       });
       return det ? applyLocalResult(det, 0) : null;
     };
@@ -294,6 +295,7 @@ export async function runReelNoteFix(
           noteText: text,
           parts: seen.target.parts,
           circledTexts: seen.target.texts,
+          circledElements: seen.target.elements,
           caption: seen.target.caption,
           hook: showsHook ? reel.hook : undefined,
           image,
@@ -303,6 +305,7 @@ export async function runReelNoteFix(
         const applied = applyReelNoteLocal(ctx, localRes.output, {
           hook: showsHook ? reel.hook : undefined,
           circledTexts: seen.target.texts,
+          circledElements: seen.target.elements,
           noteText: text,
         });
         const directOutcome = applyLocalResult(applied, localRes.latencyMs);
@@ -382,6 +385,7 @@ export async function runReelNoteFix(
         noteText: text,
         parts: seen.target.parts,
         circledTexts: seen.target.texts,
+        circledElements: seen.target.elements,
         caption: seen.target.caption,
         hook: showsHook ? reel.hook : undefined,
         image,
@@ -391,6 +395,7 @@ export async function runReelNoteFix(
       const applied = applyReelNoteLocal(ctx, localRes.output, {
         hook: showsHook ? reel.hook : undefined,
         circledTexts: seen.target.texts,
+        circledElements: seen.target.elements,
         noteText: text,
       });
       const directOutcome = applyLocalResult(applied, localRes.latencyMs);
@@ -402,6 +407,7 @@ export async function runReelNoteFix(
         hook: showsHook ? reel.hook : undefined,
         parts: seen.target.parts,
         circledTexts: seen.target.texts,
+        circledElements: seen.target.elements,
       });
       const detOutcome = det ? applyLocalResult(det, localRes.latencyMs) : null;
       if (detOutcome) {

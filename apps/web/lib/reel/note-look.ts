@@ -4,6 +4,7 @@ import {
   pickCircledTexts,
   textGroupOf,
   type CircledText,
+  type CustomHitElement,
 } from '@motionpop/motion/reel';
 import { reelMediaOf, type ReelMedia, type ReelPlan } from '@motionpop/schemas';
 import type { ReelNotePart } from '@motionpop/ai';
@@ -24,6 +25,8 @@ export interface ReelTarget {
   parts: ReelNotePart[];
   texts: string[];
   pictures: string[];
+  /** Circled DOM/SVG elements (symbols, icons, images, badges, boxes) with deterministic selectors. */
+  elements?: CustomHitElement[];
   caption?: string;
   hook?: string;
 }
@@ -190,6 +193,26 @@ export function readReelTarget(
         if (!out.pictures.includes(d)) out.pictures.push(d);
         if (out.pictures.length >= 4) break;
       }
+      // Also notice circled <svg> icons on built-in templates so Nano knows a symbol was circled.
+      const builtInIcons: CustomHitElement[] = [];
+      for (const svg of sceneHost.querySelectorAll<SVGElement>('[data-reel-part="graphic"] svg')) {
+        if (!shown(svg, stageEl)) continue;
+        const b = boxIn(svg, stage);
+        if (!b) continue;
+        const o = overlap(b, reg);
+        if (o <= 0) continue;
+        const score = circledScore(o, area(b), regArea);
+        if (score >= 0.25) {
+          builtInIcons.push({
+            selector: '',
+            kind: 'icon',
+            label: 'template icon/symbol',
+            score,
+          });
+          break;
+        }
+      }
+      if (builtInIcons.length > 0) out.elements = builtInIcons;
     }
   } catch {
     // Whatever was read stays; the note goes with less context.

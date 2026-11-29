@@ -60,6 +60,25 @@ export interface CustomHitTestMessage {
   hitTest: number;
   rect: { x: number; y: number; w: number; h: number };
 }
+/** One visible DOM/SVG element inside a custom scene whose bounding box overlaps the user's circle. */
+export interface CustomHitElement {
+  /** Deterministic CSS selector rooted at `#mp-scene` (`#mp-scene > div:nth-child(2) > svg:nth-child(1)`). */
+  selector: string;
+  /** Category for on-device AI reasoning. */
+  kind: 'svg' | 'icon' | 'image' | 'badge' | 'text' | 'box';
+  /** Short human-readable label (e.g. `svg symbol (48x48)`, `badge "LIVE"`, `image`). */
+  label: string;
+  /** Visible text inside this element, if any. */
+  text?: string;
+  /** Overlap score with the user's circle (0..1, higher is tighter match). */
+  score: number;
+}
+
+export interface CustomHitResult {
+  texts: string[];
+  elements: CustomHitElement[];
+}
+
 export interface CustomReplyMessage {
   mpReel: string;
   ready?: true;
@@ -71,9 +90,10 @@ export interface CustomReplyMessage {
   /** The answer to an inspect message. */
   inspected?: number;
   report?: CustomReport;
-  /** The answer to a hitTest message (visible text strings inside the circled box). */
+  /** The answer to a hitTest message (visible text strings & circled elements inside the box). */
   hitTested?: number;
   texts?: string[];
+  elements?: CustomHitElement[];
 }
 
 /** What the frame's review found: the critic's summary and every script error it saw. */
@@ -152,20 +172,30 @@ export function seedOf(id: string): number {
 
 let tokens = 0;
 
-type CustomHitTestFn = (rect: { x: number; y: number; w: number; h: number }) => Promise<string[]>;
+type CustomHitTestFn = (rect: { x: number; y: number; w: number; h: number }) => Promise<CustomHitResult>;
 const CUSTOM_HIT_TESTERS = new WeakMap<HTMLIFrameElement, CustomHitTestFn>();
 
 /**
- * Safely queries a mounted sandboxed custom scene iframe for visible text elements overlapping a
- * normalized (0..1) region inside that iframe. Uses the per-frame token `postMessage` channel so
- * `sandbox="allow-scripts"` stays strictly opaque. Returns `[]` on timeout or unknown iframe.
+ * Safely queries a mounted sandboxed custom scene iframe for both visible text elements AND
+ * non-text visual elements (SVG symbols, icons, images, badges, shapes) overlapping a normalized
+ * (0..1) region inside that iframe. Uses the per-frame token `postMessage` channel so
+ * `sandbox="allow-scripts"` stays strictly opaque.
  */
-export function hitTestCustomIframe(
+export function hitTestCustomIframeDetailed(
+  iframe: HTMLIFrameElement,
+  rect: { x: number; y: number; w: number; h: number },
+): Promise<CustomHitResult> {
+  const fn = CUSTOM_HIT_TESTERS.get(iframe);
+  return fn ? fn(rect) : Promise.resolve({ texts: [], elements: [] });
+}
+
+/** Backwards-compatible wrapper returning only the visible text strings inside the circled region. */
+export async function hitTestCustomIframe(
   iframe: HTMLIFrameElement,
   rect: { x: number; y: number; w: number; h: number },
 ): Promise<string[]> {
-  const fn = CUSTOM_HIT_TESTERS.get(iframe);
-  return fn ? fn(rect) : Promise.resolve([]);
+  const res = await hitTestCustomIframeDetailed(iframe, rect);
+  return res.texts;
 }
 
 export interface CustomFrame extends Tpl {
@@ -230,7 +260,7 @@ export function customFrame(opts: {
   });
   const waiters: { id: number; done: () => void; timer?: number }[] = [];
   const reports = new Map<number, (r: CustomReport | null) => void>();
-  const hitTests = new Map<number, (texts: string[]) => void>();
+  const hitTests = new Map<number, (res: CustomHitResult) => void>();
   const timers = new Set<number>();
   const later = (fn: () => void, ms: number): number | undefined => {
     if (!view) return undefined;
@@ -254,7 +284,7 @@ export function customFrame(opts: {
     for (const done of pending) done(null);
     const pendingHits = [...hitTests.values()];
     hitTests.clear();
-    for (const done of pendingHits) done([]);
+    for (const done of pendingHits) done({ texts: [], elements: [] });
   };
   const settle = () => {
     if (failed) flushReports();
@@ -287,7 +317,19 @@ export function customFrame(opts: {
     if (typeof d.hitTested === 'number') {
       const done = hitTests.get(d.hitTested);
       hitTests.delete(d.hitTested);
-      done?.(Array.isArray(d.texts) ? d.texts.filter((t): t is string => typeof t === 'string') : []);
+      const texts = Array.isArray(d.texts)
+        ? d.texts.filter((t): t is string => typeof t === 'string')
+        : [];
+      const elements = Array.isArray(d.elements)
+        ? d.elements.filter(
+            (e): e is CustomHitElement =>
+              Boolean(e) &&
+              typeof e === 'object' &&
+              typeof (e as CustomHitElement).selector === 'string' &&
+              typeof (e as CustomHitElement).label === 'string',
+          )
+        : [];
+      done?.({ texts, elements });
     }
     if (d.error) {
       failed = true;
@@ -328,24 +370,26 @@ export function customFrame(opts: {
     }
   }, timeoutMs);
 
-  const hitTest: CustomHitTestFn = async (rect) => {
+  const hitTestDetailed: CustomHitTestFn = async (rect) => {
     await ready;
     const win = frame.contentWindow;
-    if (failed || !win) return [];
+    if (failed || !win) return { texts: [], elements: [] };
     const id = ++hitTestSeq;
-    return new Promise<string[]>((done) => {
+    return new Promise<CustomHitResult>((done) => {
       const t = later(() => {
-        if (hitTests.delete(id)) done([]);
+        if (hitTests.delete(id)) done({ texts: [], elements: [] });
       }, 350);
-      hitTests.set(id, (texts) => {
+      hitTests.set(id, (res) => {
         cancel(t);
-        done(texts);
+        done(res);
       });
       const msg: CustomHitTestMessage = { mpReel: token, hitTest: id, rect };
       win.postMessage(msg, '*');
     });
   };
-  CUSTOM_HIT_TESTERS.set(frame, hitTest);
+  const hitTest = async (rect: { x: number; y: number; w: number; h: number }): Promise<string[]> =>
+    (await hitTestDetailed(rect)).texts;
+  CUSTOM_HIT_TESTERS.set(frame, hitTestDetailed);
 
   return {
     el,

@@ -17,6 +17,7 @@ import {
   extractSceneTexts,
   hideElementInHtml,
   reelNoteLocalInput,
+  reelNoteLocalPromptV1,
   reelNoteLocalTask,
   replaceTextInHtml,
   tryCompoundReelNote,
@@ -1137,5 +1138,101 @@ describe('reel.note.local surgical edits (audit 2026-11-28)', () => {
   it('compound parser changes nothing when any clause is not understood or does not land', () => {
     expect(tryCompoundReelNote(ctxOf(counter), 'change headline to X and add a rocket animation')).toBeNull();
     expect(tryCompoundReelNote(ctxOf(headline), 'make it light and update stat to 300ms')).toBeNull();
+  });
+
+  it('removes a circled SVG symbol in a custom scene even if Nano hallucinates from="speaker" or says to="element"', () => {
+    const symSelector = '#mp-scene > div:nth-child(1) > svg:nth-child(2)';
+    const circledElements = [
+      { selector: symSelector, kind: 'icon' as const, label: 'svg symbol (48x48)' },
+    ];
+    // Case A: Nano hallucinates `from: "speaker"` (the exact live bug!).
+    const hallucinated = applyReelNoteLocal(
+      ctxOf(custom),
+      { action: 'edit', field: 'remove', from: 'speaker', message: 'Removed symbol' },
+      { circledElements, noteText: 'remove this symbol' },
+    );
+    expect(hallucinated.changed).toBe(true);
+    expect(hallucinated.escalate).toBe(false);
+    expect(hallucinated.scene.content.template).toBe('custom');
+    const cssA = (hallucinated.scene.content as Extract<ReelScene['content'], { template: 'custom' }>).css;
+    expect(cssA).toContain(`${symSelector} { display: none !important;`);
+
+    // Case B: Nano cleanly emits `to: "element"`.
+    const clean = applyReelNoteLocal(
+      ctxOf(custom),
+      { action: 'edit', field: 'remove', to: 'element', message: 'Removed the symbol' },
+      { circledElements, noteText: 'remove this symbol' },
+    );
+    expect(clean.changed).toBe(true);
+    expect((clean.scene.content as Extract<ReelScene['content'], { template: 'custom' }>).css).toContain(symSelector);
+
+    // Case C: deterministic fallback also handles "remove this symbol".
+    const det = tryDeterministicReelNote(ctxOf(custom), 'remove this symbol', { circledElements });
+    expect(det?.changed).toBe(true);
+  });
+
+  it('restyles any circled SVG symbol or badge in a custom scene (color, scale, nudge, no border) and blocks unsafe CSS', () => {
+    const symSelector = '#mp-scene > div:nth-child(1) > svg:nth-child(2)';
+    const circledElements = [
+      { selector: symSelector, kind: 'icon' as const, label: 'svg symbol (48x48)' },
+    ];
+    const styled = applyReelNoteLocal(
+      ctxOf(custom),
+      {
+        action: 'edit',
+        field: 'style',
+        to: 'color:#FF6A3D; transform:scale(1.3)',
+        message: 'Made symbol coral and bigger',
+      },
+      { circledElements, noteText: 'make this coral and bigger' },
+    );
+    expect(styled.changed).toBe(true);
+    const css = (styled.scene.content as Extract<ReelScene['content'], { template: 'custom' }>).css;
+    expect(css).toContain('color: #FF6A3D !important;');
+    expect(css).toContain('transform: scale(1.3) !important;');
+    expect(css).toContain('transform-box: fill-box !important;');
+    expect(css).toContain('[stroke]:not([stroke="none"]) { stroke: #FF6A3D !important; }');
+
+    // Natural keywords fallback ("make this gold and move it up") also works cleanly.
+    const kw = tryDeterministicReelNote(ctxOf(custom), 'make this gold and move it up', { circledElements });
+    expect(kw?.changed).toBe(true);
+    const kwCss = (kw!.scene.content as Extract<ReelScene['content'], { template: 'custom' }>).css;
+    expect(kwCss).toContain('#eab308');
+    expect(kwCss).toContain('translateY(-28px)');
+
+    // Rejects malicious CSS / invalid selectors.
+    const unsafe = applyReelNoteLocal(
+      ctxOf(custom),
+      { action: 'edit', field: 'style', to: 'background:url(https://evil.com/x)', message: 'bad' },
+      { circledElements, noteText: 'bad' },
+    );
+    expect(unsafe.changed).toBe(false);
+    expect(unsafe.escalate).toBe(true);
+  });
+
+  it('hides badges containing an inline <svg> icon and removes built-in template icons when called "symbol" or "emoji"', () => {
+    const badgeHtml =
+      '<div class="scene"><div class="pill"><svg width="16" height="16"><path d="M1 1"/></svg><span>99% LOCK</span></div></div>';
+    expect(hideElementInHtml(badgeHtml, '99% LOCK').hit).toBe(true);
+
+    const counterWithIcon: ReelScene = {
+      ...counter,
+      content: { ...counter.content, icon: 'zap' } as ReelScene['content'],
+    };
+    const removed = tryDeterministicReelNote(ctxOf(counterWithIcon), 'remove this symbol');
+    expect(removed?.changed).toBe(true);
+    expect((removed?.scene.content as { icon?: string }).icon).toBeUndefined();
+  });
+
+  it('keeps "speaker" out of Nano prompt when graphic elements/texts are circled', () => {
+    const input = reelNoteLocalInput(ctxOf(custom), {
+      noteText: 'remove this symbol',
+      parts: ['graphic', 'speaker'],
+      circledElements: [{ selector: '#mp-scene > svg:nth-child(1)', kind: 'icon', label: 'svg symbol (48x48)' }],
+    });
+    const prompt = reelNoteLocalPromptV1(input);
+    expect(prompt).toContain('Circled elements: #1 [icon: svg symbol (48x48)]');
+    expect(prompt).not.toContain('Circled: graphic, speaker');
+    expect(prompt).toContain('Circled: graphic');
   });
 });

@@ -8,6 +8,7 @@ import { buildCustom } from '../components/custom/build';
 import { inspectBeat } from '../film/critic';
 import creatorDark from '../styles/creator-dark.json' with { type: 'json' };
 import type {
+  CustomHitElement,
   CustomHitTestMessage,
   CustomInspectMessage,
   CustomReplyMessage,
@@ -108,6 +109,7 @@ if (scene && root) {
   };
   const hitTest = (m: CustomHitTestMessage) => {
     const texts: string[] = [];
+    const elements: CustomHitElement[] = [];
     try {
       const box = root.getBoundingClientRect();
       const rx0 = m.rect.x;
@@ -123,10 +125,55 @@ if (scene && root) {
         }
         return true;
       };
+      const isBackdrop = (el: Element): boolean =>
+        el.classList.contains('mp-backdrop') || el.hasAttribute('data-backdrop');
+      const selectorFor = (el: Element): string | null => {
+        const steps: string[] = [];
+        let cur: Element | null = el;
+        while (cur && cur !== root && steps.length < 12) {
+          const parent: Element | null = cur.parentElement;
+          if (!parent) return null;
+          const tag = cur.localName.toLowerCase();
+          if (!/^[a-z][a-z0-9-]*$/.test(tag)) return null;
+          let idx = 1;
+          for (let sib = cur.previousElementSibling; sib; sib = sib.previousElementSibling) idx += 1;
+          steps.push(`${tag}:nth-child(${idx})`);
+          cur = parent;
+        }
+        if (cur !== root || steps.length === 0) return null;
+        return `#mp-scene > ${steps.reverse().join(' > ')}`;
+      };
+      const SKIP_TAGS = new Set([
+        'script',
+        'style',
+        'defs',
+        'clippath',
+        'lineargradient',
+        'radialgradient',
+        'stop',
+        'filter',
+        'mask',
+        'pattern',
+        'marker',
+        'symbol',
+        'title',
+        'desc',
+        'metadata',
+        'feoffset',
+        'fegaussianblur',
+        'feblend',
+        'fecolormatrix',
+        'feturbulence',
+        'fedisplacementmap',
+        'femerge',
+        'femergenode',
+      ]);
+      const SVG_LEAF_TAGS = new Set(['path', 'circle', 'rect', 'polygon', 'polyline', 'ellipse', 'line', 'use']);
+      const TEXT_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'span', 'strong', 'em', 'small', 'label', 'text', 'tspan', 'li', 'a', 'code', 'pre']);
       if (box.width > 0 && box.height > 0) {
         const seen = new Set<Element>();
         const cands: CircledText[] = [];
-        const circleArea = Math.max(0, rx1 - rx0) * Math.max(0, ry1 - ry0);
+        const circleArea = Math.max(1e-6, Math.max(0, rx1 - rx0) * Math.max(0, ry1 - ry0));
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
           if (!clean(node.textContent)) continue;
@@ -148,11 +195,109 @@ if (scene && root) {
           if (text) cands.push({ text, score: circledScore(ox * oy, (bx1 - bx0) * (by1 - by0), circleArea) });
         }
         texts.push(...pickCircledTexts(cands, 8));
+
+        // Geometric element hit-test: captures SVG symbols, icons, images, badges, shapes, and text
+        // containers so Gemini Nano can surgically hide or restyle ANY circled visual element.
+        interface ElCand {
+          el: Element;
+          selector: string;
+          kind: CustomHitElement['kind'];
+          label: string;
+          text?: string;
+          score: number;
+          areaNorm: number;
+        }
+        const elCands: ElCand[] = [];
+        const compactSvgs = new Set<Element>();
+        const all = root.querySelectorAll('*');
+        for (const el of all) {
+          const tag = el.localName.toLowerCase();
+          if (SKIP_TAGS.has(tag) || isBackdrop(el) || !isShown(el)) continue;
+          const r = el.getBoundingClientRect();
+          if (r.width < 4 || r.height < 4) continue;
+          const wNorm = r.width / box.width;
+          const hNorm = r.height / box.height;
+          const areaNorm = wNorm * hNorm;
+          // Skip full-stage canvas wrappers so circling a single symbol never targets the whole scene.
+          if (wNorm > 0.85 && hNorm > 0.85 && el.children.length > 0) continue;
+          if (tag === 'svg' && wNorm <= 0.36 && hNorm <= 0.36) compactSvgs.add(el);
+          // Skip inner sub-paths of a compact SVG icon so the whole symbol gets selected cleanly.
+          if (SVG_LEAF_TAGS.has(tag) || tag === 'g') {
+            const ownerSvg = el.closest('svg');
+            if (ownerSvg && compactSvgs.has(ownerSvg)) continue;
+          }
+          const bx0 = (r.left - box.left) / box.width;
+          const by0 = (r.top - box.top) / box.height;
+          const bx1 = (r.right - box.left) / box.width;
+          const by1 = (r.bottom - box.top) / box.height;
+          const ox = Math.min(bx1, rx1) - Math.max(bx0, rx0);
+          const oy = Math.min(by1, ry1) - Math.max(by0, ry0);
+          if (ox <= 0 || oy <= 0) continue;
+          const overlapArea = ox * oy;
+          const coverEl = overlapArea / Math.max(1e-6, areaNorm);
+          const coverCircle = overlapArea / circleArea;
+          if (coverEl < 0.25 && coverCircle < 0.2) continue;
+          const selector = selectorFor(el);
+          if (!selector) continue;
+
+          const txt = clean(el.textContent).slice(0, 60);
+          const hasSvg = tag === 'svg' || Boolean(el.querySelector('svg'));
+          const hasImg = tag === 'img' || Boolean(el.querySelector('img'));
+          let kind: CustomHitElement['kind'] = 'box';
+          if (tag === 'img' || (hasImg && !txt && areaNorm <= 0.5)) kind = 'image';
+          else if (tag === 'svg' || (hasSvg && !txt && wNorm <= 0.38 && hNorm <= 0.38)) kind = 'icon';
+          else if (SVG_LEAF_TAGS.has(tag) || tag === 'g') kind = 'svg';
+          else if (TEXT_TAGS.has(tag) && txt) kind = 'text';
+          else if (txt && wNorm <= 0.65 && hNorm <= 0.35) kind = 'badge';
+
+          const sizeHint = `${Math.round(r.width)}x${Math.round(r.height)}`;
+          const clsHint = clean(typeof el.className === 'string' ? el.className : el.getAttribute('class')).split(' ')[0] ?? '';
+          const label =
+            kind === 'image'
+              ? `image (${sizeHint})`
+              : kind === 'icon'
+                ? `svg symbol${clsHint ? ` .${clsHint}` : ''} (${sizeHint})`
+                : kind === 'svg'
+                  ? `svg ${tag}${txt ? ` "${txt.slice(0, 28)}"` : ''} (${sizeHint})`
+                  : kind === 'badge'
+                    ? `badge "${txt.slice(0, 32)}"`
+                    : kind === 'text'
+                      ? `${tag} "${txt.slice(0, 36)}"`
+                      : `${tag}${clsHint ? ` .${clsHint}` : ''}${txt ? ` "${txt.slice(0, 28)}"` : ''} (${sizeHint})`;
+
+          // Favor tight geometric fit (IoU-weighted) + small bonus for complete icon/image/badge units.
+          const iou = overlapArea / Math.max(1e-6, areaNorm + circleArea - overlapArea);
+          const unitBonus =
+            kind === 'icon' || kind === 'image' ? 0.14 : kind === 'badge' || kind === 'svg' ? 0.08 : 0;
+          const score = Math.min(1, circledScore(overlapArea, areaNorm, circleArea) * 0.55 + iou * 0.45 + unitBonus);
+          elCands.push({ el, selector, kind, label, ...(txt ? { text: txt } : {}), score, areaNorm });
+        }
+
+        // Sort highest score first; drop redundant ancestor/descendant duplicates with nearly identical boxes.
+        elCands.sort((a, b) => b.score - a.score || a.areaNorm - b.areaNorm);
+        const picked: ElCand[] = [];
+        for (const c of elCands) {
+          if (picked.length >= 4) break;
+          const dup = picked.some(
+            (p) =>
+              (p.el.contains(c.el) || c.el.contains(p.el)) &&
+              Math.abs(p.areaNorm - c.areaNorm) < Math.max(p.areaNorm, c.areaNorm) * 0.35,
+          );
+          if (dup) continue;
+          picked.push(c);
+          elements.push({
+            selector: c.selector,
+            kind: c.kind,
+            label: c.label,
+            ...(c.text ? { text: c.text } : {}),
+            score: Number(c.score.toFixed(3)),
+          });
+        }
       }
     } catch {
       // Never break the custom frame on hitTest failure.
     }
-    reply({ hitTested: m.hitTest, texts });
+    reply({ hitTested: m.hitTest, texts, elements });
   };
   window.addEventListener('message', (e) => {
     if (e.source !== parent) return;

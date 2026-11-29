@@ -1,6 +1,6 @@
 'use client';
 
-import { hitTestCustomIframe } from '@motionpop/motion/reel';
+import { hitTestCustomIframeDetailed } from '@motionpop/motion/reel';
 import { costOf } from '@motionpop/schemas';
 import { toast } from 'sonner';
 import { useAIStatus } from '@/lib/ai/ai-status';
@@ -56,16 +56,19 @@ export async function lookAtReel(
         const x1 = Math.max(0, Math.min(1, (regRight - frameRect.left) / frameRect.width));
         const y1 = Math.max(0, Math.min(1, (regBottom - frameRect.top) / frameRect.height));
         if (x1 > x0 && y1 > y0) {
-          const hitTexts = await hitTestCustomIframe(iframe, {
+          const hit = await hitTestCustomIframeDetailed(iframe, {
             x: x0,
             y: y0,
             w: x1 - x0,
             h: y1 - y0,
-          }).catch(() => []);
-          for (const t of hitTexts) {
+          }).catch(() => ({ texts: [], elements: [] }));
+          for (const t of hit.texts) {
             if (t && !target.texts.includes(t) && target.texts.length < 8) {
               target.texts.push(t);
             }
+          }
+          if (hit.elements.length > 0) {
+            target.elements = hit.elements;
           }
         }
       }

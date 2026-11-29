@@ -22,7 +22,14 @@ import type { Router, TaskDef } from '../router';
 import { findWordRun, type ReelNoteContext } from './note';
 import { cut } from './text';
 
-export const REEL_NOTE_LOCAL_PROMPT_VERSION = 'v6';
+export const REEL_NOTE_LOCAL_PROMPT_VERSION = 'v7';
+
+export interface CircledElementInfo {
+  selector: string;
+  kind: 'svg' | 'icon' | 'image' | 'badge' | 'text' | 'box';
+  label: string;
+  text?: string | undefined;
+}
 
 export const ReelNoteLocalInputSchema = z.object({
   look: z.enum(['mono', 'cream']),
@@ -35,6 +42,7 @@ export const ReelNoteLocalInputSchema = z.object({
   sceneValue: z.number().finite().optional(),
   circledParts: z.array(z.enum(['graphic', 'speaker', 'caption', 'tag', 'hook'])).max(5).optional(),
   circledTexts: z.array(z.string().max(80)).max(6).optional(),
+  circledElements: z.array(z.string().max(80)).max(4).optional(),
   caption: z.string().max(120).optional(),
   hook: z.string().max(80).optional(),
   /** Optional cropped JPEG of the circled region (Nano supports JPEG input). */
@@ -97,51 +105,53 @@ export const ReelNoteLocalOutputSchema = z.object({
 });
 export type ReelNoteLocalOutput = z.infer<typeof ReelNoteLocalOutputSchema>;
 
-export const REEL_NOTE_LOCAL_SYSTEM_V1 = `You edit one video scene on-device from a user's short note (and optional cropped frame image).
+export const REEL_NOTE_LOCAL_SYSTEM_V1 = `You edit one video scene on-device from the user's short note, circled elements, and optional cropped image.
 Reply with ONLY flat JSON matching the schema.
 
-ALWAYS prefer action="edit" whenever the request fits ANY capability below — INCLUDING when Template is "custom":
-- Remove ONE highlighted/named text or badge (NOT the whole graphic): field="remove", from="exact visible text"
-- Remove a specific part: field="remove", to="tag" | "hook" | "kicker" | "sub" | "strike" | "icon"
+ALWAYS prefer action="edit" whenever ANY capability below fits — INCLUDING when Template is "custom":
+- Remove ONE circled visual element (any symbol, icon, emoji, SVG, arrow, shape, badge, image, box): field="remove", to="element" (or to="icon" for a built-in template icon)
+- Remove ONE named/circled text: field="remove", from="exact visible text"
+- Remove a specific part: field="remove", to="tag"|"hook"|"kicker"|"sub"|"strike"|"icon"|"element"
 - Remove the ENTIRE graphic ("remove graphic", "delete whole card", "just show me"): field="remove", to="graphic"
-- Main title/headline/name/text: field="title", to="New text"
-- Kicker/label/top/verb: field="kicker", to="New label" (to="" removes)
-- Subtitle/suffix/button/doneTitle: field="sub", to="New sub" (to="" removes)
-- Corner tag: field="tag", to="SHORT TAG" (to="" removes)
-- Hook banner (only if Hook is shown): field="hook", to="New hook" (to="" removes)
-- Number/stat/zoom/chart value: field="value", to="98%" | "$3.5M" | "300ms" | "1.6x" (for chart point also set from="label")
-- Replace 1 OR MULTIPLE visible texts/numbers (use " || " between pairs): field="replace", from="exact visible text" or the word "headline" or "stat" (pairs: "headline || stat"), to="new text" (pairs: "New title || 300ms")
-- Fix a misheard caption word: field="caption", from="wrong word", to="right word"
-- Add a bullet/row/step/line/point: field="add_item", to="New item" (checklist: "Label | Value", chart: "Label: 42")
-- Remove a bullet/row/step/line/point: field="remove_item", from="item text or 1/2/last"
-- Change icon: field="icon", to="rocket" | "zap" | "flame" | "check" | "sparkles" | "trophy" | "clock" | "brain" | "target" | "trending-up"
-- Visual toggle: field="style", to="bars"|"line" (chart) | "left"|"right"|"none"|"swap" (compare) | "strike"|"no-strike" | "frame"|"bleed"|"cover"|"screen-window"|"card" | "mute"|"duck"|"solo" | highlight word (headline accent)
-- Switch template (text/data only): field="swap", template="headline"|"punch"|"cta"|"counter"|"list"|"checklist"|"compare"|"statement"|"quote"|"progress"|"terminal"|"chart"|"flow", to="Title | Item 1; Item 2"
-- Background: bg="light" | "cream" | "dark" (combinable with ANY field above!)
-- Layout: layout="split" | "card" | "pip" | "full" | "speaker" (combinable with ANY field above!)
+- Restyle ANY circled element (color, fill, stroke, size/scale, bold, italic, uppercase, move/nudge, rotate, opacity, glow, shadow, bg, border, rounded): field="style", to="CSS declarations" (e.g. "color:#FF6A3D; transform:scale(1.3)", "transform:translateY(-24px); border:none", "opacity:0.5")
+- Text/numbers: field="title"|"kicker"|"sub"|"tag"|"hook"|"value", to="New text" (to="" removes)
+- Replace 1+ visible texts/numbers (" || " between pairs): field="replace", from="exact text"|"headline"|"stat", to="new text"
+- Caption typo: field="caption", from="wrong", to="right"
+- List/chart items: field="add_item" (to="New item") | field="remove_item" (from="text or 1/2/last")
+- Icon pick: field="icon", to="rocket"|"zap"|"flame"|"check"|"sparkles"|"trophy"|"clock"|"brain"|"target"|"trending-up"
+- Built-in toggle: field="style", to="bars"|"line"|"left"|"right"|"none"|"swap"|"strike"|"no-strike"|"frame"|"bleed"|"cover"|"screen-window"|"card"|"mute"|"duck"|"solo"|highlight word
+- Swap template (text/data): field="swap", template="headline"|"punch"|"cta"|"counter"|"list"|"checklist"|"compare"|"statement"|"quote"|"progress"|"terminal"|"chart"|"flow", to="Title | Item 1; Item 2"
+- Combinable on ANY edit: bg="light"|"cream"|"dark", layout="split"|"card"|"pip"|"full"|"speaker"
 
 Examples:
-- "change headline to SHIP IN 60 SECONDS, make it light, and update stat to 300ms" -> {"action":"edit","field":"replace","from":"headline || stat","to":"SHIP IN 60 SECONDS || 300ms","bg":"light","message":"Updated headline, stat, and light bg"}
-- "remove SOUTH PORTICO" -> {"action":"edit","field":"remove","from":"SOUTH PORTICO","message":"Removed SOUTH PORTICO"}
-- Circled texts: "EST. 1800" and note "remove this" -> {"action":"edit","field":"remove","from":"EST. 1800","message":"Removed EST. 1800"}
+- Circled elements: #1 [icon: svg symbol (48x48)], note "remove this symbol" -> {"action":"edit","field":"remove","to":"element","message":"Removed the symbol"}
+- Circled elements: #1 [icon: svg symbol (48x48)], note "make it coral and bigger" -> {"action":"edit","field":"style","to":"color:#FF6A3D; fill:#FF6A3D; transform:scale(1.3)","message":"Made symbol coral and bigger"}
+- Circled texts: "EST. 1800", note "remove this" -> {"action":"edit","field":"remove","from":"EST. 1800","message":"Removed EST. 1800"}
+- "change headline to SHIP FAST, make it light, update stat to 300ms" -> {"action":"edit","field":"replace","from":"headline || stat","to":"SHIP FAST || 300ms","bg":"light","message":"Updated headline, stat, and light bg"}
 - "remove the whole graphic" -> {"action":"edit","field":"remove","to":"graphic","message":"Removed the graphic"}
-- "make it dark and full screen" -> {"action":"edit","bg":"dark","layout":"full","message":"Dark full-screen layout"}
-- "change to 95%" -> {"action":"edit","field":"value","to":"95%","message":"Updated counter to 95%"}
-- "add a bullet: Works offline" -> {"action":"edit","field":"add_item","to":"Works offline","message":"Added bullet"}
 
-ONLY return action="escalate" when the user asks to:
-- Invent a brand-new animated layout/illustration/photo/logo/website screenshot or completely redesign the visual art from scratch.
-
+ONLY return action="escalate" for brand-new complex animations, fetching new photos/logos/illustrations, or full artwork redesigns.
 Rules:
-- In "from", copy exact strings from Visible texts / Circled texts, or use the words "headline" / "stat".
-- "remove this" / "delete this" with Circled texts removes ONLY the circled texts (from = the circled text). Use to="graphic" only when the user says graphic, whole, entire or everything.
-- Never invent numbers or facts not in the user's note or visible texts.
-- Keep message under 10 words.`;
+- NEVER put "speaker" in "from" or "to" for field="remove".
+- Any circled non-text symbol/emoji/icon/shape/image removal -> field="remove", to="element".
+- "remove this"/"delete this" removes ONLY what was circled; use to="graphic" ONLY when user asks for the whole graphic.
+- Never invent facts/numbers. Keep message under 10 words.`;
 
 export function reelNoteLocalPromptV1(i: ReelNoteLocalInput): string {
+  // Never distract Nano with "speaker" when the circle landed on graphic content/elements/texts.
+  const hasGraphicFocus =
+    Boolean(i.circledTexts?.length) ||
+    Boolean(i.circledElements?.length) ||
+    Boolean(i.circledParts?.some((p) => p !== 'speaker'));
+  const parts = hasGraphicFocus
+    ? i.circledParts?.filter((p) => p !== 'speaker')
+    : i.circledParts;
   const lines = [
     `Look: ${i.look} | Template: ${i.sceneTemplate} | Layout: ${i.sceneLayout}${i.sceneBg ? ` | Bg: ${i.sceneBg}` : ''}`,
-    ...(i.circledParts?.length ? [`Circled: ${i.circledParts.join(', ')}`] : []),
+    ...(parts?.length ? [`Circled: ${parts.join(', ')}`] : []),
+    ...(i.circledElements?.length
+      ? [`Circled elements: ${i.circledElements.map((e, idx) => `#${idx + 1} [${e}]`).join(', ')}`]
+      : []),
     ...(i.circledTexts?.length
       ? [`Circled texts: ${i.circledTexts.map((t) => `"${t}"`).join(', ')}`]
       : []),
@@ -703,7 +713,9 @@ export function hideElementInHtml(
 
   for (const el of scanHtmlElements(html)) {
     if (el.hiddenByAncestor || !TEXT_ELEMENT_TAGS.has(el.tag)) continue;
-    if (/<(section|article|main|svg|canvas|script|style)\b/i.test(el.inner)) continue;
+    // Allow small inline icon <svg> inside badges/pills; only skip large layout containers or huge SVGs.
+    if (/<(section|article|main|canvas|script|style)\b/i.test(el.inner)) continue;
+    if (/<svg\b/i.test(el.inner) && el.inner.length > 1800) continue;
     const visible = stripTagsToText(el.inner).toLowerCase();
     if (!visible || !visible.includes(needle)) continue;
     // Refuse to hide huge outer wrappers that contain much more text than the targeted item.
@@ -828,6 +840,7 @@ export function reelNoteLocalInput(
     noteText: string;
     parts?: readonly ('graphic' | 'speaker' | 'caption' | 'tag' | 'hook')[] | undefined;
     circledTexts?: readonly string[] | undefined;
+    circledElements?: readonly CircledElementInfo[] | undefined;
     caption?: string | undefined;
     hook?: string | undefined;
     image?: string | undefined;
@@ -842,6 +855,10 @@ export function reelNoteLocalInput(
     ?.map((t) => t.trim().slice(0, 80))
     .filter((t) => t.length > 0)
     .slice(0, 6);
+  const circledElements = p.circledElements
+    ?.map((e) => `${e.kind}: ${e.label}`.slice(0, 80))
+    .filter((s) => s.length > 0)
+    .slice(0, 4);
   return ReelNoteLocalInputSchema.parse({
     look: ctx.look,
     noteText: p.noteText.slice(0, 300),
@@ -853,6 +870,7 @@ export function reelNoteLocalInput(
     ...(value !== undefined ? { sceneValue: value } : {}),
     ...(p.parts?.length ? { circledParts: p.parts.slice(0, 5) } : {}),
     ...(circledTexts?.length ? { circledTexts } : {}),
+    ...(circledElements?.length ? { circledElements } : {}),
     ...(p.caption ? { caption: p.caption.slice(0, 120) } : {}),
     ...(p.hook !== undefined ? { hook: p.hook.slice(0, 80) } : {}),
     ...(p.image && p.image.length >= 16 ? { image: p.image } : {}),
@@ -1502,7 +1520,271 @@ export interface AppliedLocalReelNote {
   message: string;
 }
 
-const CUSTOM_UNSUPPORTED_FIELDS = new Set<ReelNoteLocalField>(['add_item', 'icon', 'style']);
+const CUSTOM_UNSUPPORTED_FIELDS = new Set<ReelNoteLocalField>(['add_item']);
+
+const SAFE_ELEMENT_SELECTOR_RE = /^#mp-scene(?:\s*>\s*[a-z][a-z0-9-]*:nth-child\(\d+\)){1,12}$/i;
+
+/** Generic/deictic/part nouns that Nano may emit in `from`/`to` when removing a circled visual element. */
+const NON_LITERAL_REMOVE_TARGETS = new Set([
+  'speaker',
+  'element',
+  'symbol',
+  'icon',
+  'emoji',
+  'glyph',
+  'emblem',
+  'mark',
+  'shape',
+  'badge',
+  'pill',
+  'box',
+  'image',
+  'picture',
+  'photo',
+  'logo',
+  'arrow',
+  'line',
+  'dot',
+  'circle',
+  'star',
+  'check',
+  'checkmark',
+  'object',
+  'item',
+  'part',
+  'thing',
+  'visual',
+  'illustration',
+  'drawing',
+  'sketch',
+  'this',
+  'it',
+  'that',
+  'here',
+  'this symbol',
+  'this icon',
+  'this emoji',
+  'this badge',
+  'this element',
+  'this shape',
+  'this image',
+  'this box',
+  'this part',
+  'this thing',
+  'the symbol',
+  'the icon',
+  'the emoji',
+  'the badge',
+  'the element',
+  'the shape',
+  'the image',
+]);
+
+const ICON_SYNONYM_RE = /\b(icon|symbol|emoji|glyph|emblem)\b/i;
+
+const SAFE_CSS_PROPS = new Set([
+  'color',
+  'fill',
+  'stroke',
+  'background',
+  'background-color',
+  'opacity',
+  'transform',
+  'font-size',
+  'font-weight',
+  'font-style',
+  'letter-spacing',
+  'text-transform',
+  'text-decoration',
+  'text-align',
+  'border',
+  'border-color',
+  'border-width',
+  'border-radius',
+  'box-shadow',
+  'filter',
+  'padding',
+  'visibility',
+  'display',
+  'scale',
+  'rotate',
+]);
+
+const COLOR_KEYWORDS: Readonly<Record<string, string>> = {
+  red: '#ef4444',
+  crimson: '#dc2626',
+  coral: '#ff6a3d',
+  orange: '#f97316',
+  amber: '#f59e0b',
+  gold: '#eab308',
+  yellow: '#facc15',
+  lime: '#84cc16',
+  green: '#22c55e',
+  emerald: '#10b981',
+  mint: '#34d399',
+  teal: '#14b8a6',
+  cyan: '#06b6d4',
+  sky: '#38bdf8',
+  blue: '#3b82f6',
+  navy: '#1e3a8a',
+  indigo: '#6366f1',
+  purple: '#a855f7',
+  violet: '#8b5cf6',
+  magenta: '#d946ef',
+  pink: '#ec4899',
+  rose: '#f43f5e',
+  white: '#ffffff',
+  cream: '#f5f0e6',
+  black: '#0b0b0c',
+  gray: '#9ca3af',
+  grey: '#9ca3af',
+  silver: '#cbd5e1',
+};
+
+function isSafeCssValue(val: string): boolean {
+  if (!val || val.length > 140) return false;
+  if (/[{};<>]|url\s*\(|@import|expression\s*\(|javascript:|behavior:/i.test(val)) return false;
+  return true;
+}
+
+function appendCustomCssRule(
+  content: Extract<ReelScene['content'], { template: 'custom' }>,
+  rule: string,
+): Extract<ReelScene['content'], { template: 'custom' }> | null {
+  const nextCss = `${content.css.trimEnd()}\n${rule}`.trim();
+  if (nextCss.length > 12_000) return null;
+  return { ...content, css: nextCss };
+}
+
+/** Surgically hides any circled DOM/SVG element in a custom scene via its exact `#mp-scene` selector. */
+export function applyCustomElementHide(
+  content: Extract<ReelScene['content'], { template: 'custom' }>,
+  selector: string,
+): Extract<ReelScene['content'], { template: 'custom' }> | null {
+  const sel = selector.trim();
+  if (!SAFE_ELEMENT_SELECTOR_RE.test(sel)) return null;
+  const rule = `${sel} { display: none !important; visibility: hidden !important; opacity: 0 !important; }`;
+  return appendCustomCssRule(content, rule);
+}
+
+/**
+ * Compiles Gemini Nano's `field: "style"` output (either safe CSS declarations like
+ * `color:#FF6A3D; transform:scale(1.3)` or natural style keywords like `gold, bigger, move up`)
+ * into a strictly sanitized CSS rule targeting the circled element (or `#mp-scene` when broad).
+ */
+export function applyCustomElementStyle(
+  content: Extract<ReelScene['content'], { template: 'custom' }>,
+  rawSpec: string,
+  target?: CircledElementInfo | undefined,
+): Extract<ReelScene['content'], { template: 'custom' }> | null {
+  const spec = rawSpec.trim();
+  if (!spec) return null;
+  const sel = target?.selector?.trim() ?? '';
+  const hasElem = SAFE_ELEMENT_SELECTOR_RE.test(sel);
+  const scope = hasElem ? sel : '#mp-scene';
+  const isSvg = target?.kind === 'icon' || target?.kind === 'svg';
+
+  const decls: string[] = [];
+  const transforms: string[] = [];
+  let recolor: string | null = null;
+
+  // 1. Parse explicit CSS `prop: value` declarations from Nano.
+  const segments = spec.split(/[;\n]+/).map((s) => s.trim()).filter(Boolean);
+  for (const seg of segments) {
+    const colon = seg.indexOf(':');
+    if (colon <= 0) continue;
+    const prop = seg.slice(0, colon).trim().toLowerCase();
+    const val = seg.slice(colon + 1).replace(/!important/gi, '').trim();
+    if (!SAFE_CSS_PROPS.has(prop) || !isSafeCssValue(val)) continue;
+    if (prop === 'scale') {
+      transforms.push(`scale(${val})`);
+      continue;
+    }
+    if (prop === 'rotate') {
+      transforms.push(`rotate(${val})`);
+      continue;
+    }
+    if (prop === 'transform') {
+      transforms.push(val);
+      continue;
+    }
+    if (prop === 'color' || prop === 'fill' || prop === 'stroke') {
+      recolor ??= val;
+    }
+    decls.push(`${prop}: ${val} !important;`);
+  }
+
+  // 2. Also understand natural keywords (when Nano or a direct note uses plain English style terms).
+  const lower = spec.toLowerCase();
+  if (decls.length === 0 && transforms.length === 0) {
+    if (/\b(hide|hidden|invisible|remove)\b/.test(lower) && hasElem) {
+      return applyCustomElementHide(content, sel);
+    }
+    if (/\b(huge|much bigger|way bigger)\b/.test(lower)) transforms.push('scale(1.45)');
+    else if (/\b(bigger|larger|enlarge|scale up|grow|increase size)\b/.test(lower)) transforms.push('scale(1.25)');
+    else if (/\b(tiny|much smaller|way smaller)\b/.test(lower)) transforms.push('scale(0.65)');
+    else if (/\b(smaller|shrink|scale down|decrease size|compact)\b/.test(lower)) transforms.push('scale(0.8)');
+
+    if (/\b(move|shift|nudge|push)\s+(it\s+)?up\b|\bhigher\b/.test(lower)) transforms.push('translateY(-28px)');
+    if (/\b(move|shift|nudge|push)\s+(it\s+)?down\b|\blower\b/.test(lower)) transforms.push('translateY(28px)');
+    if (/\b(move|shift|nudge|push)\s+(it\s+)?left\b/.test(lower)) transforms.push('translateX(-28px)');
+    if (/\b(move|shift|nudge|push)\s+(it\s+)?right\b/.test(lower)) transforms.push('translateX(28px)');
+    if (/\b(tilt|rotate|angle)\b/.test(lower)) {
+      const deg = /(-?\d+)\s*deg/i.exec(lower)?.[1] ?? '-6';
+      transforms.push(`rotate(${deg}deg)`);
+    }
+    if (/\bflip\b/.test(lower)) transforms.push('scaleX(-1)');
+
+    if (/\b(bold|bolder|heavy|thicker)\b/.test(lower)) decls.push('font-weight: 800 !important;');
+    if (/\b(thin|lighter weight)\b/.test(lower)) decls.push('font-weight: 400 !important;');
+    if (/\bitalic\b/.test(lower)) decls.push('font-style: italic !important;');
+    if (/\b(uppercase|all caps|caps)\b/.test(lower)) decls.push('text-transform: uppercase !important;');
+    if (/\blowercase\b/.test(lower)) decls.push('text-transform: lowercase !important;');
+    if (/\b(no border|remove border|borderless|hide border)\b/.test(lower)) decls.push('border: none !important;');
+    if (/\b(pill|fully rounded)\b/.test(lower)) decls.push('border-radius: 9999px !important;');
+    else if (/\brounded\b/.test(lower)) decls.push('border-radius: 16px !important;');
+    if (/\b(subtle|dim|fade|faded|transparent|translucent|muted)\b/.test(lower)) decls.push('opacity: 0.45 !important;');
+    if (/\b(glow|neon glow)\b/.test(lower)) {
+      decls.push('filter: drop-shadow(0 0 14px currentColor) !important;');
+    } else if (/\b(shadow|drop shadow)\b/.test(lower)) {
+      decls.push('filter: drop-shadow(0 8px 18px rgba(0,0,0,0.35)) !important;');
+    }
+    if (/\binvert\b/.test(lower)) decls.push('filter: invert(1) !important;');
+
+    const hexMatch = /#[0-9a-f]{3,8}\b/i.exec(spec)?.[0];
+    const namedColor = Object.entries(COLOR_KEYWORDS).find(([name]) =>
+      new RegExp(`\\b${name}\\b`, 'i').test(lower),
+    )?.[1];
+    const pickedColor = hexMatch ?? namedColor;
+    if (pickedColor) {
+      if (/\b(bg|background|fill box|backdrop)\b/.test(lower)) {
+        decls.push(`background-color: ${pickedColor} !important;`);
+      } else {
+        recolor = pickedColor;
+        decls.push(`color: ${pickedColor} !important;`);
+      }
+    }
+  }
+
+  if (transforms.length > 0) {
+    decls.push(`transform: ${transforms.join(' ')} !important;`);
+    if (isSvg) {
+      decls.push('transform-box: fill-box !important;');
+      decls.push('transform-origin: center !important;');
+    }
+  }
+
+  if (decls.length === 0) return null;
+
+  const rules: string[] = [`${scope} { ${decls.join(' ')} }`];
+  if (recolor && isSvg && hasElem) {
+    rules.push(
+      `${scope} [stroke]:not([stroke="none"]) { stroke: ${recolor} !important; }`,
+      `${scope} [fill]:not([fill="none"]) { fill: ${recolor} !important; }`,
+    );
+  }
+  return appendCustomCssRule(content, rules.join('\n'));
+}
 
 const WHOLE_GRAPHIC_TARGETS = new Set([
   '',
@@ -1895,6 +2177,7 @@ export function applyReelNoteLocal(
   opts: {
     hook?: string | undefined;
     circledTexts?: readonly string[] | undefined;
+    circledElements?: readonly CircledElementInfo[] | undefined;
     /** The user's note: tells "remove this" (the circled part) from "remove the graphic". */
     noteText?: string | undefined;
   } = {},
@@ -1908,10 +2191,13 @@ export function applyReelNoteLocal(
   let nextScene: ReelScene = { ...ctx.scene };
   const to = out.to?.trim() ?? '';
   const from = out.from?.trim() ?? '';
+  const primaryElement = opts.circledElements?.find((e) => SAFE_ELEMENT_SELECTOR_RE.test(e.selector));
+  const anyElement = primaryElement ?? opts.circledElements?.[0];
 
   // 1. Explicit removal (`field: 'remove'`): surgical sub-element removal first, whole graphic only when asked.
   if (out.field === 'remove') {
     const target = to.toLowerCase();
+    const fromLower = from.toLowerCase();
     if (target === 'tag') {
       if (nextScene.tag) {
         const rest = { ...nextScene };
@@ -1946,7 +2232,13 @@ export function applyReelNoteLocal(
       }
       return { changed: false, escalate: true, scene: ctx.scene, captions: [], message: msg };
     }
-    if (target === 'icon') {
+    // Icon/symbol removal: works on built-in icon templates AND on circled SVG/icon elements in custom scenes.
+    const wantsIconOrSymbol =
+      target === 'icon' ||
+      ICON_SYNONYM_RE.test(target) ||
+      ICON_SYNONYM_RE.test(fromLower) ||
+      (opts.noteText !== undefined && ICON_SYNONYM_RE.test(opts.noteText));
+    if (wantsIconOrSymbol && nextScene.content.template !== 'custom') {
       const updated = applyIconEdit(nextScene, '', from);
       if (updated) {
         const parsed = ReelSceneSchema.safeParse({ ...nextScene, content: updated });
@@ -1954,7 +2246,6 @@ export function applyReelNoteLocal(
           return { changed: true, escalate: false, scene: parsed.data, captions: [], message: msg };
         }
       }
-      return { changed: false, escalate: true, scene: ctx.scene, captions: [], message: msg };
     }
     if (target === 'kicker' || target === 'sub') {
       if (nextScene.content.template === 'custom') {
@@ -1989,13 +2280,38 @@ export function applyReelNoteLocal(
       return { changed: false, escalate: true, scene: ctx.scene, captions: [], message: msg };
     }
 
-    // Surgical sub-element removal when a specific text/item was named or uniquely circled.
-    const explicitSpecific =
-      from && !WHOLE_GRAPHIC_TARGETS.has(from.toLowerCase())
+    const circled = (opts.circledTexts ?? []).map((t) => t.trim()).filter(Boolean);
+    const explicitWhole =
+      opts.noteText !== undefined ? EXPLICIT_WHOLE_RE.test(opts.noteText) : target === 'graphic';
+
+    // Helper: hide the best-matched circled visual element (SVG symbol, icon, image, badge, box) on custom scenes.
+    const tryHideCircledElement = (): AppliedLocalReelNote | null => {
+      if (nextScene.content.template !== 'custom' || !primaryElement) return null;
+      const hidden = applyCustomElementHide(nextScene.content, primaryElement.selector);
+      if (!hidden) return null;
+      const parsed = ReelSceneSchema.safeParse({ ...nextScene, content: hidden });
+      if (!parsed.success) return null;
+      return {
+        changed: true,
+        escalate: false,
+        scene: parsed.data,
+        captions: [],
+        message: msg || `Removed ${primaryElement.label}`.slice(0, 140),
+      };
+    };
+
+    // Surgical sub-element removal when a REAL specific text/item was named (never treat generic/part
+    // words like "speaker", "symbol", "element", "icon", or "this" as literal text to search for!).
+    const rawSpecific =
+      from && !WHOLE_GRAPHIC_TARGETS.has(fromLower)
         ? from
         : to && !WHOLE_GRAPHIC_TARGETS.has(target)
           ? to
           : '';
+    const isNonLiteralTarget =
+      rawSpecific !== '' && NON_LITERAL_REMOVE_TARGETS.has(rawSpecific.toLowerCase());
+    const explicitSpecific = isNonLiteralTarget ? '' : rawSpecific;
+
     if (explicitSpecific) {
       const surgical = trySurgicalRemove(nextScene, explicitSpecific, { hook: opts.hook });
       if (surgical) {
@@ -2008,6 +2324,11 @@ export function applyReelNoteLocal(
           message: removedMessage(surgical.removed),
         };
       }
+      // If the named text didn't match HTML directly (e.g. visual label or SVG symbol), try the circled element!
+      if (!explicitWhole) {
+        const hidElem = tryHideCircledElement();
+        if (hidElem) return hidElem;
+      }
       // Never nuke the entire slot graphic when the user asked to remove one specific item.
       return {
         changed: false,
@@ -2018,31 +2339,83 @@ export function applyReelNoteLocal(
       };
     }
 
-    // The model (or the note) asked for the whole graphic. When the circle holds only part of the
-    // graphic and the note doesn't name the whole thing ("remove this" on one badge), remove just
-    // the circled part; if that can't be done, escalate instead of clearing the scene.
-    const circled = (opts.circledTexts ?? []).map((t) => t.trim()).filter(Boolean);
-    const explicitWhole =
-      opts.noteText !== undefined ? EXPLICIT_WHOLE_RE.test(opts.noteText) : target === 'graphic';
-    if (circled.length > 0 && !explicitWhole && !circledCoversScene(nextScene, circled)) {
-      const surgical = trySurgicalRemove(nextScene, circled.join(' || '), { hook: opts.hook });
-      if (surgical) {
-        return {
-          changed: true,
-          escalate: false,
-          scene: surgical.scene,
-          ...(surgical.hook !== undefined ? { hook: surgical.hook } : {}),
-          captions: [],
-          message: removedMessage(surgical.removed),
-        };
+    // Non-literal element removal (e.g. Nano returned `to: "element"` / `to: "symbol"` / `from: "speaker"`):
+    // hide the circled symbol/element/badge directly instead of clearing the whole graphic!
+    if (isNonLiteralTarget && !explicitWhole) {
+      // If user asked for a non-text symbol/icon/image, prefer hiding the circled SVG/icon/image element first!
+      const preferVisualElement =
+        primaryElement &&
+        (primaryElement.kind === 'icon' ||
+          primaryElement.kind === 'svg' ||
+          primaryElement.kind === 'image' ||
+          wantsIconOrSymbol);
+      if (preferVisualElement) {
+        const hidElem = tryHideCircledElement();
+        if (hidElem) return hidElem;
+      }
+      if (circled.length > 0 && !circledCoversScene(nextScene, circled)) {
+        const surgical = trySurgicalRemove(nextScene, circled.join(' || '), { hook: opts.hook });
+        if (surgical) {
+          return {
+            changed: true,
+            escalate: false,
+            scene: surgical.scene,
+            ...(surgical.hook !== undefined ? { hook: surgical.hook } : {}),
+            captions: [],
+            message: removedMessage(surgical.removed),
+          };
+        }
+      }
+      const hidElem = tryHideCircledElement();
+      if (hidElem) return hidElem;
+      if (nextScene.content.template !== 'custom') {
+        const iconCleared = applyIconEdit(nextScene, '', '');
+        if (iconCleared) {
+          const parsed = ReelSceneSchema.safeParse({ ...nextScene, content: iconCleared });
+          if (parsed.success) {
+            return { changed: true, escalate: false, scene: parsed.data, captions: [], message: msg };
+          }
+        }
       }
       return {
         changed: false,
         escalate: true,
         scene: ctx.scene,
         captions: [],
-        message: `Couldn't remove just "${circled[0]!.slice(0, 40)}" on-device.`,
+        message: 'Couldn’t isolate that element on-device. Try circling it tighter or use Cloud.',
       };
+    }
+
+    // The model (or the note) asked for the whole graphic. When the circle holds only part of the
+    // graphic and the note doesn't name the whole thing ("remove this" on one badge/symbol), remove
+    // just the circled part; if that can't be done, escalate instead of clearing the scene.
+    if (!explicitWhole) {
+      if (circled.length > 0 && !circledCoversScene(nextScene, circled)) {
+        const surgical = trySurgicalRemove(nextScene, circled.join(' || '), { hook: opts.hook });
+        if (surgical) {
+          return {
+            changed: true,
+            escalate: false,
+            scene: surgical.scene,
+            ...(surgical.hook !== undefined ? { hook: surgical.hook } : {}),
+            captions: [],
+            message: removedMessage(surgical.removed),
+          };
+        }
+        const hidElem = tryHideCircledElement();
+        if (hidElem) return hidElem;
+        return {
+          changed: false,
+          escalate: true,
+          scene: ctx.scene,
+          captions: [],
+          message: `Couldn't remove just "${circled[0]!.slice(0, 40)}" on-device.`,
+        };
+      }
+      if (circled.length === 0 && primaryElement) {
+        const hidElem = tryHideCircledElement();
+        if (hidElem) return hidElem;
+      }
     }
 
     const cleared = clearedSpeakerScene(nextScene);
@@ -2156,6 +2529,27 @@ export function applyReelNoteLocal(
   };
 
   if (
+    nextScene.content.template === 'custom' &&
+    out.field === 'style' &&
+    to
+  ) {
+    const styled = applyCustomElementStyle(nextScene.content, to, anyElement);
+    if (styled) {
+      nextContent = styled as Record<string, unknown>;
+      changed = true;
+    }
+  } else if (
+    nextScene.content.template === 'custom' &&
+    out.field === 'icon' &&
+    (to === '' || /^(none|remove|off)$/i.test(to)) &&
+    primaryElement
+  ) {
+    const hidden = applyCustomElementHide(nextScene.content, primaryElement.selector);
+    if (hidden) {
+      nextContent = hidden as Record<string, unknown>;
+      changed = true;
+    }
+  } else if (
     nextScene.content.template === 'custom' &&
     out.field &&
     (out.field === 'replace' ||
@@ -2460,6 +2854,7 @@ export function tryDeterministicReelNote(
     hook?: string | undefined;
     parts?: readonly ('graphic' | 'speaker' | 'caption' | 'tag' | 'hook')[] | undefined;
     circledTexts?: readonly string[] | undefined;
+    circledElements?: readonly CircledElementInfo[] | undefined;
   } = {},
 ): AppliedLocalReelNote | null {
   const raw = noteText.trim();
@@ -2470,12 +2865,13 @@ export function tryDeterministicReelNote(
     const res = applyReelNoteLocal(ctx, out, {
       hook: opts.hook,
       circledTexts: opts.circledTexts,
+      circledElements: opts.circledElements,
       noteText: raw,
     });
     return res.changed && !res.escalate ? res : null;
   };
 
-  // Explicit part removals: tag, hook, kicker, subtitle, strike/red X, icon.
+  // Explicit part removals: tag, hook, kicker, subtitle, strike/red X, icon/symbol/emoji.
   if (/^(remove|delete|hide|clear|drop|get rid of)\s+(this\s+|the\s+|that\s+)?(corner\s+)?tag$/.test(lower)) {
     return attempt({ action: 'edit', field: 'remove', to: 'tag', message: 'Removed the tag' });
   }
@@ -2491,8 +2887,12 @@ export function tryDeterministicReelNote(
   if (/^(remove|delete|hide|clear)\s+(this\s+|the\s+|that\s+)?(red\s+)?(strike|slash|x|cross)$/.test(lower)) {
     return attempt({ action: 'edit', field: 'remove', to: 'strike', message: 'Removed the strike' });
   }
-  if (/^(remove|delete|hide|clear)\s+(this\s+|the\s+|that\s+)?icon$/.test(lower)) {
-    return attempt({ action: 'edit', field: 'remove', to: 'icon', message: 'Removed the icon' });
+  if (
+    /^(remove|delete|hide|clear|drop|get rid of)\s+(this\s+|the\s+|that\s+)?(icon|symbol|emoji|glyph|emblem|arrow|shape|dot|star|logo|image|picture|box|badge|element)$/.test(
+      lower,
+    )
+  ) {
+    return attempt({ action: 'edit', field: 'remove', to: 'element', message: 'Removed the circled element' });
   }
 
   // Explicit whole-graphic removal: "remove graphic", "delete the whole card", "just show me", "no graphic".
@@ -2507,10 +2907,10 @@ export function tryDeterministicReelNote(
     return attempt({ action: 'edit', field: 'remove', to: 'graphic', message: 'Removed the graphic' });
   }
 
-  // Deictic removal ("remove this", "delete it", "hide this", "remove this badge/text/label"):
-  // surgically removes ONLY the circled sub-item first when circledTexts are known!
+  // Deictic removal ("remove this", "delete it", "hide this", "remove this symbol/badge/text/label"):
+  // surgically removes ONLY the circled sub-item or visual element first!
   if (
-    /^(remove|delete|hide|clear|drop|get rid of)(\s+(this|it|that))?(\s+(text|label|badge|item|bullet|line|element|box|visual|part))?$/.test(
+    /^(remove|delete|hide|clear|drop|get rid of)(\s+(this|it|that))?(\s+(text|label|badge|item|bullet|line|element|box|visual|part|symbol|icon|emoji|shape|arrow|image|thing))?$/.test(
       lower,
     )
   ) {
@@ -2522,6 +2922,7 @@ export function tryDeterministicReelNote(
       return attempt({ action: 'edit', field: 'remove', to: 'hook', message: 'Removed the hook' });
     }
     const circled = (opts.circledTexts ?? []).map((t) => t.trim()).filter(Boolean);
+    const hasVisualElem = Boolean(opts.circledElements?.some((e) => SAFE_ELEMENT_SELECTOR_RE.test(e.selector)));
     // Part of the graphic circled: remove only that part, or nothing (never the whole scene).
     if (circled.length > 0 && !circledCoversScene(ctx.scene, circled)) {
       return attempt({
@@ -2531,8 +2932,11 @@ export function tryDeterministicReelNote(
         message: `Removed "${circled[0]!.slice(0, 28)}"`,
       });
     }
-    // Only clear the whole graphic when the user didn't explicitly ask to remove a sub-part ("text/label/badge/bullet").
-    if (!/\b(text|label|badge|item|bullet|line|part)\b/.test(lower)) {
+    if (hasVisualElem) {
+      return attempt({ action: 'edit', field: 'remove', to: 'element', message: 'Removed the circled element' });
+    }
+    // Only clear the whole graphic when the user didn't explicitly ask to remove a sub-part ("text/label/badge/symbol").
+    if (!/\b(text|label|badge|item|bullet|line|part|symbol|icon|emoji|shape|arrow|image|element)\b/.test(lower)) {
       return attempt({ action: 'edit', field: 'remove', to: 'graphic', message: 'Removed the graphic' });
     }
     return null;
@@ -2639,6 +3043,23 @@ export function tryDeterministicReelNote(
   }
   if (/^(make\s+(it|this)\s+(a\s+)?|turn\s+(it|this)\s+into\s+(a\s+)?)(statement)$/.test(lower)) {
     return attempt({ action: 'edit', field: 'swap', template: 'statement', message: 'Switched to statement' });
+  }
+
+  // Visual style fallback for circled elements on custom scenes ("make this red and bigger", "move it up", "hide border").
+  if (
+    ctx.scene.content.template === 'custom' &&
+    opts.circledElements?.some((e) => SAFE_ELEMENT_SELECTOR_RE.test(e.selector)) &&
+    /\b(make|turn|change|set|move|shift|nudge|push|scale|resize|rotate|tilt|flip|fade|dim|bold|italic|uppercase|lowercase|color|glow|shadow|border|borderless|rounded|pill|bigger|larger|smaller|huge|tiny|higher|lower|invert)\b/.test(
+      lower,
+    )
+  ) {
+    const styled = attempt({
+      action: 'edit',
+      field: 'style',
+      to: raw,
+      message: 'Updated element style',
+    });
+    if (styled) return styled;
   }
 
   return tryCompoundReelNote(ctx, raw, opts)?.applied ?? null;
