@@ -8,7 +8,6 @@ Open-source AI video editor and deterministic motion-graphics studio powered by 
 
 [![Live App](https://img.shields.io/badge/Live_App-motionpop.app-00C48C?style=for-the-badge)](https://motionpop.app)
 [![Interactive Walkthrough](https://img.shields.io/badge/How_It_Works-%2Fhow--it--works-6C5CE7?style=for-the-badge)](https://motionpop.app/how-it-works)
-[![CI](https://github.com/AbhinavJawle/motionpop/actions/workflows/ci.yml/badge.svg?style=for-the-badge)](https://github.com/AbhinavJawle/motionpop/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg?style=for-the-badge)](LICENSE)
 
 [Product Tour](#inside-the-studio) · [How It Works](#how-it-works) · [Hybrid AI](#hybrid-ai--architecture) · [Try Gemini Nano](#try-on-device-gemini-nano) · [Quickstart](#quickstart) · [Codebase Map](#architecture--verification-reference)
