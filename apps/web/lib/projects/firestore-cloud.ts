@@ -1,6 +1,11 @@
 import { apiHeaders } from '@/lib/users/bootstrap-client';
 import { getAuthClient, getDb } from '@/lib/firebase/client';
-import { SUB_COLLECTIONS, type CloudWrite, type SubCollection } from './cloud-docs';
+import {
+  SUB_COLLECTIONS,
+  stripUndefinedDeep,
+  type CloudWrite,
+  type SubCollection,
+} from './cloud-docs';
 import type { CloudStore } from './synced-library';
 
 /** Firestore allows 500 writes a batch; stay clear of it. */
@@ -44,18 +49,22 @@ export function firestoreCloud(): CloudStore {
         w.path ? doc(db, 'projects', id, w.path.sub, w.path.id) : doc(db, 'projects', id);
       // The rules check sub-documents against the project's owner, so a new project document
       // must exist before the first batch of its sub-documents.
-      if (project && rest.length > 0 && opts?.isNew) await setDoc(ref(project), project.data);
+      if (project && rest.length > 0 && opts?.isNew) {
+        await setDoc(ref(project), stripUndefinedDeep(project.data));
+      }
       const chunks: CloudWrite[][] = [];
       for (let i = 0; i < rest.length; i += BATCH_MAX) chunks.push(rest.slice(i, i + BATCH_MAX));
       if (chunks.length === 0) chunks.push([]);
       for (const [k, chunk] of chunks.entries()) {
         const batch = writeBatch(db);
         for (const w of chunk) {
-          if (w.op === 'set') batch.set(ref(w), w.data);
+          if (w.op === 'set') batch.set(ref(w), stripUndefinedDeep(w.data));
           else batch.delete(ref(w));
         }
         // The project document rides in the last batch, after every slot it summarises.
-        if (project && k === chunks.length - 1) batch.set(ref(project), project.data);
+        if (project && k === chunks.length - 1) {
+          batch.set(ref(project), stripUndefinedDeep(project.data));
+        }
         await batch.commit();
       }
     },

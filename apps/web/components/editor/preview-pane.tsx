@@ -34,6 +34,7 @@ import { useEditor } from '@/lib/stores/editor';
 import { openRailPanel } from '@/lib/editor/rail-panel';
 import { openSettingsPanel } from '@/lib/editor/settings-panel';
 import { useUploadState } from '@/lib/audio/use-upload-state';
+import { useProjectCloudSyncState } from '@/lib/projects/use-project-list';
 import { audioRefsOf } from '@/lib/projects/summary';
 import { FrameNotesLayer } from '@/components/notes/frame-notes-layer';
 import { ReelNotesLayer } from '@/components/notes/reel-notes-layer';
@@ -545,18 +546,21 @@ export function SaveIndicator({ onInk = false }: { onInk?: boolean } = {}) {
   const status = useEditor((s) => s.saveStatus);
   const project = useEditor((s) => s.project);
   const uploads = useUploadState(project ? audioRefsOf(project) : undefined);
+  const cloudSync = useProjectCloudSyncState(project?.id);
   const generating = useEditor((s) => s.generating !== null);
-  // Audio and video still uploading to the account count as unsaved (spec 11 design §10).
+  // Audio, video, and Firestore sync still in progress count as unsaved (spec 11 design §10).
   const text = generating
     ? 'Generating motion…'
     : status === 'error'
       ? 'Couldn’t save · retrying on next change'
       : uploads === 'failing'
         ? 'Couldn’t upload media · retrying'
-        : status === 'saving' || uploads === 'uploading'
-          ? 'Saving…'
-          : 'All changes saved';
-  const problem = status === 'error' || uploads === 'failing';
+        : cloudSync === 'failing'
+          ? 'Couldn’t sync to cloud · retrying'
+          : status === 'saving' || uploads === 'uploading' || cloudSync === 'syncing'
+            ? 'Saving…'
+            : 'All changes saved';
+  const problem = status === 'error' || uploads === 'failing' || cloudSync === 'failing';
   return (
     <span
       role="status"

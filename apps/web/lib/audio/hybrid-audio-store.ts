@@ -125,6 +125,8 @@ export interface HybridDeps {
   remote: () => Promise<RemoteAudio>;
   /** The signed-in uid, or null (then every ref stays `idb:`, as in local mode). */
   uid: () => string | null;
+  /** Resolves once Firebase Auth has settled, preventing cold-load Storage auth races. */
+  ready?: () => Promise<void>;
   /** Retry delays after the 1st, 2nd and 3rd failure; then the next app start (design §2.4). */
   delaysMs?: readonly number[];
   warn?: (msg: string, err: unknown) => void;
@@ -156,7 +158,11 @@ export class HybridAudioStore implements AudioStore {
    * account, a place, or an uploadable type and size, the media stays a local `idb:` ref.
    */
   async put(blob: Blob, place?: AudioPlace): Promise<string> {
-    const uid = this.d.uid();
+    let uid = this.d.uid();
+    if (place && !uid && this.d.ready) {
+      await this.d.ready().catch(() => undefined);
+      uid = this.d.uid();
+    }
     if (!place || !uid || !isSafeId(uid) || !isSafeId(place.projectId) || blob.size <= 0) {
       return this.d.local.put(blob);
     }
@@ -179,12 +185,23 @@ export class HybridAudioStore implements AudioStore {
     if (!isStorageAudioRef(ref)) return isIdbAudioRef(ref) ? this.d.local.get(ref) : null;
     const cached = await this.d.local.getKey(ref);
     if (cached) return cached;
-    let blob: Blob;
-    try {
-      blob = await (await this.d.remote()).download(storagePathOf(ref));
-    } catch (err) {
-      throw new AudioElsewhereError(err);
+    if (this.d.ready) await this.d.ready().catch(() => undefined);
+    const path = storagePathOf(ref);
+    let blob: Blob | undefined;
+    let lastErr: unknown;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        blob = await (await this.d.remote()).download(path);
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (attempt === 0) {
+          const retryMs = Math.min(500, this.delays[0] ?? 500);
+          if (retryMs > 0) await new Promise((r) => setTimeout(r, retryMs));
+        }
+      }
     }
+    if (!blob) throw new AudioElsewhereError(lastErr);
     await this.d.local.putKey(ref, blob).catch((err: unknown) => this.warn('Audio cache', err));
     return blob;
   }

@@ -154,4 +154,42 @@ describe('buildProjectPreview & summarise (spec 41)', () => {
       reelSceneCount: 2,
     });
   });
+
+  it('never leaves undefined keys on preview or CloudProjectDoc when optional scene fields are absent', () => {
+    const cases = [
+      { template: 'headline' as const, title: 'ONLY A TITLE' },
+      { template: 'punch' as const, text: 'WAIT FOR IT' },
+      {
+        template: 'image' as const,
+        fit: 'frame' as const,
+        words: [{ text: 'Costco', at: 0 }],
+        media: { kind: 'illustration' as const, query: 'warehouse' },
+      },
+      {
+        template: 'custom' as const,
+        title: 'Hero Plate',
+        brief: '',
+        html: '<div/>',
+        css: '',
+        script: 'return {seek(){}}',
+      },
+    ];
+    for (const content of cases) {
+      const p = makeReelProject();
+      p.reel!.scenes[0]!.content = content;
+      const preview = buildProjectPreview(p);
+      for (const [k, v] of Object.entries(preview)) {
+        expect(v, `preview.${k} for ${content.template} must not be undefined`).not.toBeUndefined();
+      }
+      const cloud = toCloud(p, 'u1');
+      for (const [k, v] of Object.entries(cloud.project)) {
+        expect(v, `cloud.project.${k} must not be undefined`).not.toBeUndefined();
+      }
+      if (cloud.project.preview) {
+        for (const [k, v] of Object.entries(cloud.project.preview)) {
+          expect(v, `cloud.project.preview.${k} must not be undefined`).not.toBeUndefined();
+        }
+      }
+    }
+  });
 });

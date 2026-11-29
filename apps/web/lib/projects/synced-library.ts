@@ -32,6 +32,8 @@ export interface CloudStore {
   touch(id: string, atMs: number): Promise<void>;
 }
 
+export type CloudSyncState = 'idle' | 'syncing' | 'failing';
+
 export interface SyncDeps {
   local: ProjectLibrary;
   cloud: CloudStore;
@@ -41,6 +43,8 @@ export interface SyncDeps {
   ready?: () => Promise<void>;
   /** Remote failures are logged, never thrown into the editor (the local save already worked). */
   warn?: (msg: string, err: unknown) => void;
+  /** Optional hook fired after a project syncs to cloud (e.g. ensure media assets uploaded). */
+  onSynced?: (project: EditorProject) => void;
 }
 
 /**
@@ -52,6 +56,10 @@ export interface SyncDeps {
 export class SyncedLibrary implements ProjectLibrary {
   private readonly known = new Map<string, CloudSet | null>();
   private readonly queues = new Map<string, Promise<void>>();
+  private readonly pendingPushes = new Map<string, Set<string>>();
+  private readonly syncedIds = new Map<string, Set<string>>();
+  private readonly failedIds = new Set<string>();
+  private readonly listeners = new Set<() => void>();
   private readonly warn: (msg: string, err: unknown) => void;
 
   constructor(private readonly d: SyncDeps) {
@@ -61,6 +69,35 @@ export class SyncedLibrary implements ProjectLibrary {
   /** Resolves when every queued push has settled (tests and the autosave flush). */
   async idle(): Promise<void> {
     while (this.queues.size > 0) await Promise.allSettled([...this.queues.values()]);
+  }
+
+  /** Subscribe to cloud sync status changes (`'idle' | 'syncing' | 'failing'`). */
+  subscribe(fn: () => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  /** Current cloud sync state for one project (or across all projects when omitted). */
+  syncState(id?: string): CloudSyncState {
+    if (id) {
+      if (this.queues.has(id)) return 'syncing';
+      if (this.failedIds.has(id)) return 'failing';
+      return 'idle';
+    }
+    if (this.queues.size > 0) return 'syncing';
+    if (this.failedIds.size > 0) return 'failing';
+    return 'idle';
+  }
+
+  /** Retries any pending cloud pushes for the signed-in user (e.g. on browser `online`). */
+  async retryPending(): Promise<void> {
+    await this.d.ready?.();
+    const uid = this.d.uid();
+    if (!uid) return;
+    const pending = this.readSet(this.pendingPushes, pendingStorageKey(uid), uid);
+    for (const id of pending) {
+      this.enqueueRetry(id, uid);
+    }
   }
 
   async load(id: string): Promise<LoadResult> {
@@ -107,6 +144,7 @@ export class SyncedLibrary implements ProjectLibrary {
         return local;
       }
       this.known.set(id, toCloud(r.project, uid));
+      this.markSynced(uid, id);
       await this.d.local.save(r.project);
       return { ok: true, project: r.project };
     } catch (err) {
@@ -119,7 +157,30 @@ export class SyncedLibrary implements ProjectLibrary {
     const uid = this.d.uid();
     const stamped = uid && !project.ownerId ? { ...project, ownerId: uid } : project;
     await this.d.local.save(stamped);
-    if (uid && ownedBy(stamped, uid)) this.push(stamped, uid);
+    if (uid && ownedBy(stamped, uid)) {
+      this.push(stamped, uid);
+      return;
+    }
+    // Auth may still be hydrating when a save lands: keep the local save instant and mirror once ready.
+    if (!uid && this.d.ready) {
+      const id = stamped.id;
+      const deferred = (this.queues.get(id) ?? Promise.resolve()).then(async () => {
+        await this.d.ready?.().catch(() => undefined);
+        const settledUid = this.d.uid();
+        if (!settledUid) return;
+        const latest = await this.d.local.load(id);
+        if (!latest.ok || !ownedBy(latest.project, settledUid)) return;
+        const owned = latest.project.ownerId
+          ? latest.project
+          : { ...latest.project, ownerId: settledUid };
+        if (!latest.project.ownerId) await this.d.local.save(owned).catch(() => undefined);
+        await this.pushOnce(owned, settledUid);
+      });
+      const tracked = deferred.finally(() => {
+        if (this.queues.get(id) === tracked) this.queues.delete(id);
+      });
+      this.queues.set(id, tracked);
+    }
   }
 
   restoreBackup(id: string): Promise<LoadResult> {
@@ -148,6 +209,35 @@ export class SyncedLibrary implements ProjectLibrary {
       const had = byId.get(s.id);
       if (!had || s.updatedAt > had.updatedAt) byId.set(s.id, s);
     }
+    // Record every project currently in Firestore as synced, so we can tell projects that never
+    // synced yet apart from projects that were later deleted on another device.
+    const remoteUpdated = new Map(remote.map((s) => [s.id, s.updatedAt]));
+    for (const id of remoteUpdated.keys()) this.markSynced(uid, id);
+
+    // Retry any previously failed/interrupted cloud pushes AND auto-sync local projects explicitly
+    // owned by this account that have never reached Firestore yet (never resurrecting projects
+    // that were previously synced and then deleted on another device).
+    const pending = this.readSet(this.pendingPushes, pendingStorageKey(uid), uid);
+    const synced = this.readSet(this.syncedIds, syncedStorageKey(uid), uid);
+    const toSync = new Set<string>(pending);
+    for (const s of ownedLocal) {
+      if (s.ownerId === uid && !remoteUpdated.has(s.id) && !synced.has(s.id)) {
+        toSync.add(s.id);
+      }
+    }
+    for (const id of toSync) {
+      const localSummary = ownedLocal.find((s) => s.id === id);
+      if (!localSummary) {
+        this.unmarkPending(uid, id);
+        continue;
+      }
+      const rem = remoteUpdated.get(id);
+      if (rem !== undefined && rem >= localSummary.updatedAt) {
+        this.unmarkPending(uid, id);
+        continue;
+      }
+      this.enqueueRetry(id, uid);
+    }
     const projects = [...byId.values()].sort(
       (a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id),
     );
@@ -161,6 +251,9 @@ export class SyncedLibrary implements ProjectLibrary {
       await this.queues.get(id)?.catch(() => undefined);
       await this.d.cloud.remove(id);
       this.known.delete(id);
+      this.unmarkPending(uid, id);
+      this.failedIds.delete(id);
+      this.emit();
     }
     await this.d.local.delete(id);
   }
@@ -199,33 +292,126 @@ export class SyncedLibrary implements ProjectLibrary {
   /** Queues a push of `project` behind any running push of the same id. */
   private push(project: EditorProject, uid: string): void {
     const id = project.id;
-    const run = (this.queues.get(id) ?? Promise.resolve()).then(async () => {
-      try {
-        if (!this.known.has(id)) {
-          const set = await this.d.cloud.readSet(id);
-          const parsed = set ? fromCloud(set.project, set.subs) : null;
-          this.known.set(id, parsed?.ok ? toCloud(parsed.project, uid) : null);
-          // An unparseable cloud copy: rewrite every doc we hold, and drop the strays we know of.
-          if (set && !parsed?.ok) this.known.set(id, strayOnly(set.subs));
-        }
-        const next = toCloud(project, uid);
-        const prev = this.known.get(id) ?? null;
-        const writes = diffCloud(prev, next);
-        if (writes.length === 0) return;
-        await this.d.cloud.commit(id, writes, { isNew: prev === null });
-        this.known.set(id, next);
-      } catch (err) {
-        // Forget what we thought the cloud held, so the next save diffs from a fresh read.
-        this.known.delete(id);
-        this.warn('Cloud save failed; the project is safe in this browser', err);
-      }
-    });
+    // Mark pending BEFORE commit so even a tab close mid-upload retries on next visit.
+    this.markPending(uid, id);
+    this.failedIds.delete(id);
+    const run = (this.queues.get(id) ?? Promise.resolve()).then(() => this.pushOnce(project, uid));
     const tracked = run.finally(() => {
       if (this.queues.get(id) === tracked) this.queues.delete(id);
+      this.emit();
     });
     this.queues.set(id, tracked);
+    this.emit();
+  }
+
+  private enqueueRetry(id: string, uid: string): void {
+    this.failedIds.delete(id);
+    const retry = (this.queues.get(id) ?? Promise.resolve()).then(async () => {
+      const r = await this.d.local.load(id);
+      if (!r.ok || !ownedBy(r.project, uid)) return;
+      const stamped = r.project.ownerId ? r.project : { ...r.project, ownerId: uid };
+      await this.pushOnce(stamped, uid);
+    });
+    const tracked = retry.finally(() => {
+      if (this.queues.get(id) === tracked) this.queues.delete(id);
+      this.emit();
+    });
+    this.queues.set(id, tracked);
+    this.emit();
+  }
+
+  private async pushOnce(project: EditorProject, uid: string): Promise<void> {
+    const id = project.id;
+    this.markPending(uid, id);
+    try {
+      if (!this.known.has(id)) {
+        const set = await this.d.cloud.readSet(id);
+        const parsed = set ? fromCloud(set.project, set.subs) : null;
+        this.known.set(id, parsed?.ok ? toCloud(parsed.project, uid) : null);
+        // An unparseable cloud copy: rewrite every doc we hold, and drop the strays we know of.
+        if (set && !parsed?.ok) this.known.set(id, strayOnly(set.subs));
+      }
+      const next = toCloud(project, uid);
+      const prev = this.known.get(id) ?? null;
+      const writes = diffCloud(prev, next);
+      if (writes.length > 0) {
+        await this.d.cloud.commit(id, writes, { isNew: prev === null });
+        this.known.set(id, next);
+      }
+      this.unmarkPending(uid, id);
+      this.markSynced(uid, id);
+      this.failedIds.delete(id);
+      this.d.onSynced?.(project);
+    } catch (err) {
+      // Forget what we thought the cloud held, so the next save diffs from a fresh read.
+      this.known.delete(id);
+      this.markPending(uid, id);
+      this.failedIds.add(id);
+      this.warn('Cloud save failed; the project is safe in this browser', err);
+    }
+  }
+
+  private emit(): void {
+    for (const fn of this.listeners) fn();
+  }
+
+  private readSet(cache: Map<string, Set<string>>, storageKey: string, uid: string): Set<string> {
+    const set = new Set(cache.get(uid) ?? []);
+    if (typeof localStorage !== 'undefined') {
+      try {
+        const raw = localStorage.getItem(storageKey);
+        if (raw) {
+          const parsed = JSON.parse(raw) as unknown;
+          if (Array.isArray(parsed)) {
+            for (const x of parsed) if (typeof x === 'string' && x) set.add(x);
+          }
+        }
+      } catch {
+        // Ignore storage errors (private mode / quota).
+      }
+    }
+    cache.set(uid, set);
+    return set;
+  }
+
+  private writeSet(cache: Map<string, Set<string>>, storageKey: string, uid: string, set: Set<string>): void {
+    cache.set(uid, set);
+    if (typeof localStorage === 'undefined') return;
+    try {
+      if (set.size === 0) localStorage.removeItem(storageKey);
+      else localStorage.setItem(storageKey, JSON.stringify([...set]));
+    } catch {
+      // Ignore storage errors.
+    }
+  }
+
+  private markPending(uid: string, id: string): void {
+    const key = pendingStorageKey(uid);
+    const set = this.readSet(this.pendingPushes, key, uid);
+    if (set.has(id)) return;
+    set.add(id);
+    this.writeSet(this.pendingPushes, key, uid, set);
+  }
+
+  private unmarkPending(uid: string, id: string): void {
+    const key = pendingStorageKey(uid);
+    const set = this.readSet(this.pendingPushes, key, uid);
+    if (!set.has(id)) return;
+    set.delete(id);
+    this.writeSet(this.pendingPushes, key, uid, set);
+  }
+
+  private markSynced(uid: string, id: string): void {
+    const key = syncedStorageKey(uid);
+    const set = this.readSet(this.syncedIds, key, uid);
+    if (set.has(id)) return;
+    set.add(id);
+    this.writeSet(this.syncedIds, key, uid, set);
   }
 }
+
+const pendingStorageKey = (uid: string): string => `motionpop:pending-cloud-sync:${uid}`;
+const syncedStorageKey = (uid: string): string => `motionpop:cloud-synced:${uid}`;
 
 function updatedAtOf(raw: unknown): number | null {
   if (typeof raw !== 'object' || raw === null) return null;

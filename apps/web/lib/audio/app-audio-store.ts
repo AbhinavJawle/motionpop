@@ -1,4 +1,4 @@
-import { authSettled, currentUid } from '../auth/auth-store';
+import { authSettled, currentUid, subscribeAuth } from '../auth/auth-store';
 import { firebaseEnabled } from '../firebase/client';
 import { IdbAudioStore, MemoryAudioStore } from './audio-store';
 import { firebaseRemoteAudio } from './firebase-remote-audio';
@@ -25,11 +25,28 @@ export function appAudioStore(): HybridAudioStore {
     queue: browser ? new IdbUploadQueue() : new MemoryUploadQueue(),
     remote: () => (remote ??= firebaseRemoteAudio()),
     uid: () => (enabled ? currentUid() : null),
+    ...(enabled ? { ready: () => authSettled() } : {}),
   });
-  // Uploads left over from an earlier visit start once sign-in is known.
+  // Resume queued uploads on boot, whenever the user signs in, and when connectivity returns.
   if (enabled) {
     const store = shared;
-    void authSettled().then(() => store.resume().catch(() => undefined));
+    let lastUid: string | null = null;
+    const kick = () => {
+      const uid = currentUid();
+      if (uid && uid !== lastUid) {
+        lastUid = uid;
+        void store.resume().catch(() => undefined);
+      } else if (!uid) {
+        lastUid = null;
+      }
+    };
+    void authSettled().then(kick);
+    subscribeAuth(kick);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', () => {
+        if (currentUid()) void store.resume().catch(() => undefined);
+      });
+    }
   }
   return shared;
 }

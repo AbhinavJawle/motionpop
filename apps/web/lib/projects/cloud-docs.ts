@@ -63,6 +63,21 @@ export type CloudWrite =
   | { op: 'set'; path: { sub: SubCollection; id: string } | null; data: object }
   | { op: 'delete'; path: { sub: SubCollection; id: string } };
 
+/** Recursively drops `undefined` object keys so Firestore Web SDK never rejects a write. */
+export function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.filter((v) => v !== undefined).map((v) => stripUndefinedDeep(v)) as T;
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) out[k] = stripUndefinedDeep(v);
+    }
+    return out as T;
+  }
+  return value;
+}
+
 /** Stable JSON: sorted keys, so equal values always compare equal (diffs and tests). */
 export function canonical(v: unknown): string {
   return JSON.stringify(v, (_k, x: unknown) =>
@@ -77,10 +92,23 @@ export function canonical(v: unknown): string {
 export function toCloud(p: EditorProject, ownerId: string): CloudSet {
   const { slots, versions, transcript, originalTranscript, ...rest } = p;
   const s: ProjectSummary = summarise(p);
+  const bodyJson = canonical({ ...rest, ownerId });
+  // Stay safely below Firestore's 1 MiB document limit even if a project has both a large bodyJson
+  // and a 110 KB inline videoPoster (bodyJson still retains video.posterUrl and videoSrc extracts too).
+  const preview =
+    s.preview &&
+    s.preview.videoPoster &&
+    bodyJson.length + s.preview.videoPoster.length > 850_000
+      ? (() => {
+          const { videoPoster: _dropped, ...trimmed } = s.preview;
+          void _dropped;
+          return trimmed;
+        })()
+      : s.preview;
   const transcripts = new Map<string, CloudSubDoc>([['main', { json: canonical(transcript) }]]);
   if (originalTranscript) transcripts.set('original', { json: canonical(originalTranscript) });
   return {
-    project: {
+    project: stripUndefinedDeep({
       schemaVersion: CLOUD_SCHEMA_VERSION,
       ownerId,
       title: s.title,
@@ -92,12 +120,12 @@ export function toCloud(p: EditorProject, ownerId: string): CloudSet {
       readySlotCount: s.readySlotCount,
       slotStates: s.slotStates,
       graphicsGenerated: s.graphicsGenerated,
-      ...(s.preview ? { preview: s.preview } : {}),
+      ...(preview ? { preview } : {}),
       lastOpenedAt: s.lastOpenedAt,
       createdAt: s.createdAt,
       updatedAt: s.updatedAt,
-      bodyJson: canonical({ ...rest, ownerId }),
-    },
+      bodyJson,
+    }),
     subs: {
       transcript: transcripts,
       slots: new Map(slots.map((x) => [x.id, { json: canonical(x), startMs: x.startMs }])),

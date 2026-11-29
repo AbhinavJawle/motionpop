@@ -432,9 +432,17 @@ function pickHeroScene(scenes: readonly ReelScene[]): ReelScene | undefined {
   return scenes.find((s) => s.content.template !== 'none') ?? scenes[0];
 }
 
+function stripUndefined<T extends Record<string, unknown>>(obj: T): T {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) out[k] = v;
+  }
+  return out as T;
+}
+
 function cleanPreview(raw: ProjectPreview): ProjectPreview {
-  const parsed = ProjectPreviewSchema.safeParse(raw);
-  if (parsed.success) return parsed.data;
+  const parsed = ProjectPreviewSchema.safeParse(stripUndefined(raw));
+  if (parsed.success) return stripUndefined(parsed.data);
   return { kind: raw.kind };
 }
 

@@ -180,8 +180,10 @@ async function resolveVideoThumb(videoSrc: string, atMs: number): Promise<string
       if (!blob) return null;
       return extractVideoFrame(blob, atMs);
     });
-    memCache.set(key, url);
-    if (url) void writeIdbThumb(key, url);
+    if (url) {
+      memCache.set(key, url);
+      void writeIdbThumb(key, url);
+    }
     return url;
   })().finally(() => {
     inflight.delete(key);
@@ -235,7 +237,7 @@ export function useAssetThumb(imageSrc: string | undefined): string | null {
     void imageDataUrl(imageSrc)
       .catch(() => null)
       .then((res) => {
-        assetCache.set(imageSrc, res);
+        if (res) assetCache.set(imageSrc, res);
         if (live) setLoaded({ src: imageSrc, url: res });
       });
     return () => {

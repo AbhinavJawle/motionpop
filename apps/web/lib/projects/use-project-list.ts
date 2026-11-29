@@ -1,15 +1,16 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { appAudioStore } from '../audio/app-audio-store';
 import { useAuth } from '../auth/auth-provider';
 import { authSettled, currentUid } from '../auth/auth-store';
 import { firebaseEnabled } from '../firebase/client';
+import { ensureUploaded } from '../images/image-store';
 import { useJobs } from '../pipeline/jobs-store';
 import { firestoreCloud } from './firestore-cloud';
 import { IdbProjectRepository } from './idb-repository';
 import type { ProjectLibrary, ProjectListing } from './repository';
-import { SyncedLibrary } from './synced-library';
+import { SyncedLibrary, type CloudSyncState } from './synced-library';
 
 export type ProjectList =
   | { kind: 'loading' }
@@ -17,20 +18,60 @@ export type ProjectList =
   | { kind: 'error'; message: string };
 
 let shared: ProjectLibrary | undefined;
+let sharedSynced: SyncedLibrary | undefined;
 /**
  * The browser's project library (R1.4): IndexedDB, mirrored to Firestore for the signed-in owner
  * when Firebase is configured (D-068). Editor, Processing, the pipeline and the dashboard share it.
  */
 export function projectLibrary(): ProjectLibrary {
-  shared ??= firebaseEnabled()
-    ? new SyncedLibrary({
+  if (!shared) {
+    if (firebaseEnabled()) {
+      const synced = new SyncedLibrary({
         local: new IdbProjectRepository(undefined, { audio: appAudioStore() }),
         cloud: firestoreCloud(),
         uid: currentUid,
         ready: () => authSettled(),
-      })
-    : new IdbProjectRepository(undefined, { audio: appAudioStore() });
+        onSynced: (project) => {
+          // Best-effort verification that any media: image assets referenced by this project
+          // also reached Firebase Storage so other devices never see missing illustrations.
+          for (const asset of project.assets ?? []) {
+            if (asset.src?.startsWith('media:')) {
+              void ensureUploaded(asset.src).catch(() => undefined);
+            }
+          }
+        },
+      });
+      sharedSynced = synced;
+      shared = synced;
+      if (typeof window !== 'undefined') {
+        window.addEventListener('online', () => {
+          void synced.retryPending().catch(() => undefined);
+        });
+      }
+    } else {
+      shared = new IdbProjectRepository(undefined, { audio: appAudioStore() });
+    }
+  }
   return shared;
+}
+
+const noopSubscribe = () => () => undefined;
+const idleSyncState = (): CloudSyncState => 'idle';
+
+/** Live Firestore sync status for a project (used by the editor's save indicator). */
+export function useProjectCloudSyncState(projectId?: string): CloudSyncState {
+  projectLibrary();
+  const synced = sharedSynced;
+  const subscribe = useCallback(
+    (fn: () => void) =>
+      synced && typeof synced.subscribe === 'function' ? synced.subscribe(fn) : noopSubscribe(),
+    [synced],
+  );
+  return useSyncExternalStore(
+    subscribe,
+    () => (synced && typeof synced.syncState === 'function' ? synced.syncState(projectId) : 'idle'),
+    idleSyncState,
+  );
 }
 
 /** The dashboard's list, with a `reload` after a rename, duplicate or delete. */

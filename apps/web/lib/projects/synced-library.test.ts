@@ -1,3 +1,4 @@
+import { EditorProjectSchema } from '@motionpop/schemas';
 import { describe, expect, it, vi } from 'vitest';
 import { demoProject } from './fixture';
 import {
@@ -10,6 +11,22 @@ import {
 } from './cloud-docs';
 import { MemoryProjectRepository } from './repository';
 import { SyncedLibrary, type CloudStore } from './synced-library';
+
+/** Mirrors Firestore Web SDK: rejects any object containing an explicit `undefined` field value. */
+function assertNoUndefined(value: unknown, path = 'doc'): void {
+  if (value === undefined) {
+    throw new Error(`Unsupported field value: undefined (found in ${path})`);
+  }
+  if (Array.isArray(value)) {
+    value.forEach((v, i) => assertNoUndefined(v, `${path}[${i}]`));
+    return;
+  }
+  if (value && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      assertNoUndefined(v, `${path}.${k}`);
+    }
+  }
+}
 
 /** Firestore in a Map: `projects/{id}` and `projects/{id}/{sub}/{doc}`. */
 function memoryCloud() {
@@ -34,8 +51,12 @@ function memoryCloud() {
       commits.push(writes);
       for (const w of writes) {
         const key = w.path ? `projects/${id}/${w.path.sub}/${w.path.id}` : `projects/${id}`;
-        if (w.op === 'set') docs.set(key, structuredClone(w.data));
-        else docs.delete(key);
+        if (w.op === 'set') {
+          assertNoUndefined(w.data, key);
+          docs.set(key, structuredClone(w.data));
+        } else {
+          docs.delete(key);
+        }
       }
     },
     listOwned: async (uid) =>
@@ -204,5 +225,165 @@ describe('SyncedLibrary', () => {
     await u2.delete('p-u1');
     expect(remove).not.toHaveBeenCalled();
     expect(c.docs.has('projects/p-u1')).toBe(true);
+  });
+
+  it('syncs a talking-head video reel with sparse preview fields across devices', async () => {
+    const c = memoryCloud();
+    const deviceA = lib(c.store, 'judge-uid');
+    const videoReel = EditorProjectSchema.parse({
+      schemaVersion: 1,
+      id: 'p-video-reel',
+      title: 'Why Costco Makes 70% Profit',
+      format: '9:16',
+      fps: 30,
+      styleId: 'studio-light',
+      durationMs: 28_000,
+      voiceover: {
+        src: 'storage:users/judge-uid/audio/p-video-reel/voice.wav',
+        durationMs: 28_000,
+        source: 'upload',
+      },
+      video: {
+        src: 'storage:users/judge-uid/video/p-video-reel/source.mp4',
+        width: 720,
+        height: 1280,
+        originalDurationMs: 29_000,
+        cuts: [],
+        punchIns: [],
+        defaultOverlayAnchor: 'top-right',
+      },
+      reel: {
+        v: 1,
+        look: 'cream',
+        scenes: [
+          {
+            id: 's1',
+            startMs: 0,
+            endMs: 4000,
+            layout: 'split',
+            bg: 'light',
+            // Intentionally omits optional `kicker`, `accent`, `sub`
+            content: { template: 'headline', title: '70% OF PROFIT' },
+          },
+        ],
+      },
+      transcript: {
+        words: [{ i: 0, text: 'Costco', startMs: 0, endMs: 500, conf: 1, filler: false }],
+        language: 'en',
+        ranOn: 'device',
+        timingQuality: 'word',
+        cleaned: true,
+      },
+      slots: [],
+      versions: [],
+      createdAt: 1000,
+      updatedAt: 2000,
+    });
+
+    await deviceA.sync.save(videoReel);
+    await deviceA.sync.idle();
+
+    const deviceB = lib(c.store, 'judge-uid');
+    const listing = await deviceB.sync.list();
+    expect(listing.projects.map((p) => p.id)).toEqual(['p-video-reel']);
+    const loaded = await deviceB.sync.load('p-video-reel');
+    expect(loaded.ok && loaded.project.video?.src).toBe(videoReel.video?.src);
+  });
+
+  it('pushes a save that landed before auth settled once ready() resolves', async () => {
+    const c = memoryCloud();
+    let uid: string | null = null;
+    let resolveReady!: () => void;
+    const ready = new Promise<void>((r) => {
+      resolveReady = r;
+    });
+    const local = new MemoryProjectRepository();
+    const sync = new SyncedLibrary({ local, cloud: c.store, uid: () => uid, ready: () => ready, warn: () => {} });
+
+    await sync.save(demoProject(1000));
+    expect(c.docs.size).toBe(0);
+
+    uid = 'u1';
+    resolveReady();
+    await sync.idle();
+    expect(c.docs.has('projects/demo')).toBe(true);
+  });
+
+  it('retries a failed cloud push automatically on the next list()', async () => {
+    const c = memoryCloud();
+    let fail = true;
+    const flaky: CloudStore = {
+      ...c.store,
+      commit: async (id, writes, opts) => {
+        if (fail) throw new Error('temporary network error');
+        return c.store.commit(id, writes, opts);
+      },
+    };
+    const { sync } = lib(flaky, 'u1');
+    await sync.save(demoProject(1000));
+    await sync.idle();
+    expect(c.docs.has('projects/demo')).toBe(false);
+
+    fail = false;
+    await sync.list();
+    await sync.idle();
+    expect(c.docs.has('projects/demo')).toBe(true);
+  });
+
+  it('auto-syncs an owned local project that never reached Firestore on list(), without resurrecting remotely deleted projects', async () => {
+    const c = memoryCloud();
+    const local = new MemoryProjectRepository();
+    // Simulate a project saved locally with ownerId before our fix (never made it to Firestore).
+    await local.save({ ...demoProject(1000), id: 'p-stuck', ownerId: 'u1' });
+
+    const onSynced = vi.fn();
+    const sync = new SyncedLibrary({ local, cloud: c.store, uid: () => 'u1', warn: () => {}, onSynced });
+
+    // First list() heals `p-stuck` into Firestore and records it as synced.
+    await sync.list();
+    await sync.idle();
+    expect(c.docs.has('projects/p-stuck')).toBe(true);
+    expect(onSynced).toHaveBeenCalledTimes(1);
+
+    // Now another device deletes `p-stuck` directly from Firestore.
+    await c.store.remove('p-stuck');
+    expect(c.docs.has('projects/p-stuck')).toBe(false);
+
+    // Subsequent list() on this device must NOT resurrect the remotely deleted project.
+    await sync.list();
+    await sync.idle();
+    expect(c.docs.has('projects/p-stuck')).toBe(false);
+  });
+
+  it('tracks live cloud syncState (syncing -> failing -> idle) for the save indicator', async () => {
+    const c = memoryCloud();
+    let fail = true;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const gated: CloudStore = {
+      ...c.store,
+      commit: async (id, writes, opts) => {
+        await gate;
+        if (fail) throw new Error('offline');
+        return c.store.commit(id, writes, opts);
+      },
+    };
+    const { sync } = lib(gated, 'u1');
+    expect(sync.syncState('demo')).toBe('idle');
+
+    await sync.save(demoProject(1000));
+    expect(sync.syncState('demo')).toBe('syncing');
+
+    release();
+    await sync.idle();
+    expect(sync.syncState('demo')).toBe('failing');
+
+    fail = false;
+    await sync.retryPending();
+    await sync.idle();
+    expect(sync.syncState('demo')).toBe('idle');
+    expect(c.docs.has('projects/demo')).toBe(true);
   });
 });

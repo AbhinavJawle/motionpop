@@ -234,4 +234,67 @@ describe('HybridAudioStore', () => {
     await store.drained();
     expect(remote.uploads).toBe(2);
   });
+
+  it('waits for auth ready() on put() and cold-device get(), and retries transient download failures once', async () => {
+    const remote = new FakeRemote();
+    let uid: string | null = null;
+    let settle!: () => void;
+    const ready = new Promise<void>((r) => {
+      settle = r;
+    });
+
+    const laptopA = new HybridAudioStore({
+      local: new IdbAudioStore(new IDBFactory()),
+      queue: new IdbUploadQueue(new IDBFactory()),
+      remote: () => Promise.resolve(remote),
+      uid: () => uid,
+      ready: () => ready,
+      delaysMs: [0, 0, 0],
+      warn: () => {},
+    });
+
+    const putting = laptopA.put(wav(7), place);
+    uid = 'uid1';
+    settle();
+    const ref = await putting;
+    expect(isStorageAudioRef(ref)).toBe(true);
+    await laptopA.drained();
+    expect(remote.uploads).toBe(1);
+
+    // Cold device B: auth settles asynchronously AND first download attempt hits a transient error.
+    let settleB!: () => void;
+    const readyB = new Promise<void>((r) => {
+      settleB = r;
+    });
+    let authReadyB = false;
+    let firstFail = true;
+    const flakyRemote: RemoteAudio = {
+      ...remote,
+      exists: (p) => remote.exists(p),
+      upload: (p, b) => remote.upload(p, b),
+      remove: (p) => remote.remove(p),
+      download: async (p) => {
+        if (!authReadyB) throw new Error('storage/unauthorized');
+        if (firstFail) {
+          firstFail = false;
+          throw new Error('storage/retry-limit-exceeded');
+        }
+        return remote.download(p);
+      },
+    };
+    const laptopB = new HybridAudioStore({
+      local: new IdbAudioStore(new IDBFactory()),
+      queue: new IdbUploadQueue(new IDBFactory()),
+      remote: () => Promise.resolve(flakyRemote),
+      uid: () => (authReadyB ? 'uid1' : null),
+      ready: () => readyB,
+      delaysMs: [0, 0, 0],
+      warn: () => {},
+    });
+
+    const getting = laptopB.get(ref);
+    authReadyB = true;
+    settleB();
+    expect((await getting)?.size).toBe(4);
+  });
 });
