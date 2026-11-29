@@ -316,7 +316,7 @@ export function PricingPage({ onRedirect }: PricingPageProps = {}) {
                 <Coins className="size-3.5" strokeWidth={2} aria-hidden />
                 One-time credit packs · Never expire
               </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full border-2 border-ink bg-white px-3 py-0.5 text-[11px] font-semibold">
+              <span className="inline-flex items-center gap-1.5 rounded-full border-2 border-ink bg-paper px-3 py-0.5 text-[11px] font-semibold">
                 <ShieldCheck className="size-3.5 text-[#047857]" strokeWidth={2} aria-hidden />
                 Secured by Dodo Payments
               </span>
@@ -385,11 +385,11 @@ export function PricingPage({ onRedirect }: PricingPageProps = {}) {
                     'relative flex flex-col rounded-2xl border-2 border-ink p-6 transition-transform',
                     pack.popular
                       ? 'bg-[#fffbeb] shadow-[7px_7px_0_#000]'
-                      : 'bg-white shadow-[5px_5px_0_#000]',
+                      : 'bg-paper shadow-[5px_5px_0_#000]',
                   )}
                 >
                   {pack.popular && (
-                    <span className="absolute -top-3.5 right-5 rounded-full border-2 border-ink bg-flame px-3 py-0.5 text-[11px] font-bold tracking-[0.04em] text-white uppercase">
+                    <span className="absolute -top-3.5 right-5 rounded-full border-2 border-ink bg-flame px-3 py-0.5 text-[11px] font-bold tracking-[0.04em] text-paper uppercase">
                       Most popular
                     </span>
                   )}
@@ -476,7 +476,7 @@ export function PricingPage({ onRedirect }: PricingPageProps = {}) {
           </div>
 
           {packsInfo && !packsInfo.configured && (
-            <p className="mt-4 rounded-xl border-2 border-ink/40 bg-white/80 px-4 py-3 text-[12px] text-black/75">
+            <p className="mt-4 rounded-xl border-2 border-ink/40 bg-paper/90 px-4 py-3 text-[12px] text-black/75">
               Paid credit packs are launching soon. Right now you can create with your{' '}
               <strong>{cfg.freeCredits} free welcome credits</strong>, unlimited on-device Chrome
               Gemini Nano edits, or your own Gemini API key in{' '}
@@ -508,7 +508,7 @@ export function PricingPage({ onRedirect }: PricingPageProps = {}) {
             </p>
           </div>
 
-          <div className="rounded-2xl border-2 border-ink bg-white p-6 shadow-[4px_4px_0_#000]">
+          <div className="rounded-2xl border-2 border-ink bg-paper p-6 shadow-[4px_4px_0_#000]">
             <div className="flex items-center gap-2">
               <span className="inline-flex size-8 items-center justify-center rounded-lg border-2 border-ink bg-black text-paper">
                 <KeyRound className="size-4" strokeWidth={2} aria-hidden />
@@ -532,7 +532,7 @@ export function PricingPage({ onRedirect }: PricingPageProps = {}) {
         {/* Transparent Credit Cost Table */}
         <section
           aria-labelledby="credit-costs-heading"
-          className="mt-12 overflow-hidden rounded-2xl border-2 border-ink bg-white shadow-[6px_6px_0_#000]"
+          className="mt-12 overflow-hidden rounded-2xl border-2 border-ink bg-paper shadow-[6px_6px_0_#000]"
         >
           <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-ink bg-black px-6 py-4 text-paper">
             <div className="flex items-center gap-2.5">
