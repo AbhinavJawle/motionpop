@@ -1235,4 +1235,38 @@ describe('reel.note.local surgical edits (audit 2026-11-28)', () => {
     expect(prompt).not.toContain('Circled: graphic, speaker');
     expect(prompt).toContain('Circled: graphic');
   });
+
+  it('never writes CSS specs into headline accent text; applies scoped scene.css on built-in templates instead', () => {
+    // Exact live bug: Nano returned CSS in `field: "style"` on a built-in `headline` template.
+    const smaller = applyReelNoteLocal(
+      ctxOf(headline),
+      { action: 'edit', field: 'style', to: 'transform:scale(0.8)', message: 'Made it smaller' },
+      { noteText: 'make it smaller' },
+    );
+    expect(smaller.changed).toBe(true);
+    expect(smaller.scene.content).toEqual(headline.content); // Never corrupted title/accent!
+    expect(smaller.scene.css).toContain('transform: scale(0.8) !important;');
+
+    const smallerNormal = applyReelNoteLocal(
+      ctxOf(headline),
+      {
+        action: 'edit',
+        field: 'style',
+        to: 'font-size: smaller; font-weight: normal',
+        message: 'Made it smaller and normal weight',
+      },
+      { noteText: 'make it smaller and not bold' },
+    );
+    expect(smallerNormal.changed).toBe(true);
+    expect(smallerNormal.scene.content).toEqual(headline.content);
+    expect(smallerNormal.scene.css).toContain('scale(0.8)');
+    expect(smallerNormal.scene.css).toContain('font-weight: 400 !important;');
+
+    // Plain-English fallback also works cleanly on built-in templates without touching text.
+    const det = tryDeterministicReelNote(ctxOf(headline), 'make it smaller and not bold');
+    expect(det?.changed).toBe(true);
+    expect(det?.scene.content).toEqual(headline.content);
+    expect(det?.scene.css).toContain('scale(0.8)');
+    expect(det?.scene.css).toContain('font-weight: 400 !important;');
+  });
 });

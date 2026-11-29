@@ -296,6 +296,8 @@ export const ReelSceneSchema = z
     /** Continues the previous graphic across a cut (spec 26 R1.5): no entrance replay. */
     carry: z.boolean().optional(),
     content: ReelTemplateSchema,
+    /** Safe scoped CSS overrides applied by on-device visual edits (e.g. size, weight, color, nudge). */
+    css: z.string().max(2000).optional(),
     /** Frame notes on this scene (spec 29). */
     notes: z.array(ReelNoteSchema).max(40).optional(),
   })

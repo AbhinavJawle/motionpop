@@ -400,6 +400,14 @@ export function mountReel(
       cam.setAttribute('data-reel-part', 'graphic');
       cam.append(tpl.el);
       sceneHost.append(cam);
+      if (s0.css && s0.content.template !== 'custom') {
+        const safeCss = s0.css.replace(/<\/?style/gi, '');
+        if (!/url\s*\(|@import|expression\s*\(|javascript:/i.test(safeCss)) {
+          const styleEl = host.ownerDocument.createElement('style');
+          styleEl.textContent = safeCss;
+          sceneHost.append(styleEl);
+        }
+      }
       let tag: HTMLElement | undefined;
       if (s.tag && !isOverlay) {
         tag = tagEl(
