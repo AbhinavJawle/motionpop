@@ -8,6 +8,7 @@ import {
 } from '@motionpop/schemas';
 import { z } from 'zod';
 import { buildProjectPreviewFromBody } from './preview';
+import { buildReelPosterFromBody, cacheReelPoster } from './reel-poster-cache';
 import { summarise } from './summary';
 
 /**
@@ -175,9 +176,20 @@ export function summaryFromDoc(id: string, raw: unknown): ProjectSummary | null 
   if (!d.success) return null;
   const { ownerId, bodyJson, schemaVersion, ...summary } = d.data;
   void schemaVersion;
-  if (summary.preview) return { id, ownerId, ...summary };
+  if (summary.preview) {
+    if (
+      summary.preview.kind === 'motion' ||
+      (summary.preview.kind === 'reel' && summary.preview.heroKind === 'custom')
+    ) {
+      const entry = buildReelPosterFromBody(parseJson(bodyJson), summary.format, summary.updatedAt);
+      if (entry) cacheReelPoster(id, entry);
+    }
+    return { id, ownerId, ...summary };
+  }
   // Existing Firestore docs saved before spec 41 carry `video`/`reel`/`edit` inside `bodyJson`.
   const body = parseJson(bodyJson);
+  const entry = buildReelPosterFromBody(body, summary.format, summary.updatedAt);
+  if (entry) cacheReelPoster(id, entry);
   const { preview, reelSceneCount } = buildProjectPreviewFromBody(
     body,
     summary.styleId,

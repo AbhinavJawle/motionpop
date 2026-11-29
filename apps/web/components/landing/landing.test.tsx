@@ -15,22 +15,23 @@ import { Landing } from './landing';
 afterEach(() => cleanup());
 
 describe('Landing', () => {
-  it('signed out: every call to action goes to sign-in, then the start screen', () => {
+  it('signed out: every call to action goes to sign-in, then the dashboard', () => {
     h.auth = { status: 'signed-out' };
     render(<Landing />);
     const ctas = screen.getAllByRole('link', { name: /Start free/ });
     expect(ctas.length).toBeGreaterThanOrEqual(3);
-    for (const a of ctas) expect(a.getAttribute('href')).toBe('/sign-in?next=/start');
+    for (const a of ctas) expect(a.getAttribute('href')).toBe('/sign-in?next=/dashboard');
     expect(screen.getByRole('link', { name: 'Sign in' })).toBeTruthy();
     // Pip's sign-up button opens the page and closes it (spec 34).
     const signups = screen.getAllByRole('link', { name: 'Sign up & create' });
     expect(signups.length).toBe(2);
-    for (const a of signups) expect(a.getAttribute('href')).toBe('/sign-in?next=/start');
+    for (const a of signups) expect(a.getAttribute('href')).toBe('/sign-in?next=/dashboard');
   });
 
-  it('signed in: the calls to action open the projects and Sign in is gone', () => {
+  it('signed in: renders the marketing page with CTAs to /dashboard and Sign in hidden', () => {
     h.auth = { status: 'signed-in' };
     render(<Landing />);
+    expect(screen.getByRole('heading', { level: 1 })).toBeTruthy();
     for (const a of screen.getAllByRole('link', { name: /Open (app|your projects)/ }))
       expect(a.getAttribute('href')).toBe('/dashboard');
     expect(screen.queryByRole('link', { name: 'Sign in' })).toBeNull();

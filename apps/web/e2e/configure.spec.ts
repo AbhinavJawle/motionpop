@@ -86,7 +86,7 @@ test.describe('Configure screen (spec 39)', () => {
     // the card about a second after the job finishes: leaving first keeps the card.
     const leave = page.getByRole('button', { name: 'Continue in background' });
     if (await leave.isVisible()) await leave.click();
-    else await page.getByRole('link', { name: 'motionpop home' }).click();
+    else await page.getByRole('link', { name: 'Projects' }).click();
     await page.waitForURL('**/dashboard');
 
     const card = page.getByTestId('job-card');

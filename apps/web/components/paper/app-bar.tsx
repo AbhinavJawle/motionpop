@@ -47,11 +47,7 @@ export function AppBar({
   return (
     <header className={s.bar}>
       <div className="mx-auto flex h-16 max-w-[1240px] items-center gap-4 px-4 sm:gap-8 sm:px-6 lg:px-10">
-        <Link
-          href={signedOut ? '/' : '/dashboard'}
-          className="flex items-center gap-2.5"
-          aria-label="motionpop home"
-        >
+        <Link href="/" className="flex items-center gap-2.5" aria-label="motionpop home">
           <PipMark />
           <span className="hidden font-sans text-[22px] leading-none font-semibold tracking-[-0.03em] sm:inline">
             motionpop

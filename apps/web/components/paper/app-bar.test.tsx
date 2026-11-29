@@ -42,9 +42,7 @@ describe('AppBar', () => {
       expect(el.getAttribute('href')).toBe(href);
     }
     expect(screen.getByRole('link', { name: 'Recipes' }).getAttribute('aria-current')).toBe('page');
-    expect(screen.getByRole('link', { name: 'motionpop home' }).getAttribute('href')).toBe(
-      '/dashboard',
-    );
+    expect(screen.getByRole('link', { name: 'motionpop home' }).getAttribute('href')).toBe('/');
   });
 
   it('shows only How it works, Pricing and Sign in when signed out, with logo pointing to /', () => {

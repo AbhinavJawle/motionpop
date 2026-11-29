@@ -11,7 +11,7 @@ import { cn } from '@/lib/cn';
 import { createAccount, sendReset, signInWithEmail, signInWithGoogle } from '@/lib/auth/actions';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { authErrorMessage } from '@/lib/auth/errors';
-import { safeNextPath } from '@/lib/auth/next-path';
+import { DEFAULT_AFTER_SIGN_IN, safeNextPath } from '@/lib/auth/next-path';
 import { fadeIn } from '@/lib/motion/presets';
 
 type Mode = 'sign-in' | 'create' | 'reset';
@@ -45,7 +45,12 @@ const field =
 export function SignInScreen() {
   const auth = useAuth();
   const router = useRouter();
-  const next = safeNextPath(useSearchParams().get('next'));
+  const rawNext = safeNextPath(useSearchParams().get('next'));
+  // Always land signed-in / newly created accounts on /dashboard rather than /start.
+  const next =
+    rawNext === '/start' || rawNext.startsWith('/start?') || rawNext.startsWith('/start/')
+      ? DEFAULT_AFTER_SIGN_IN
+      : rawNext;
   const ids = { email: useId(), password: useId(), error: useId() };
 
   const [mode, setMode] = useState<Mode>('sign-in');

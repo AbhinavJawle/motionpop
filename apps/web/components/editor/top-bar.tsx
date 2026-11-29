@@ -75,7 +75,7 @@ export function TopBar() {
       className={cn(paper.bar, 'relative flex h-14 shrink-0 items-center pr-3 pl-3')}
     >
       <Link
-        href="/dashboard"
+        href="/"
         aria-label="motionpop home"
         className="flex size-9 items-center justify-center rounded-lg transition-transform hover:-rotate-6"
       >

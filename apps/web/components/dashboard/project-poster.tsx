@@ -5,6 +5,7 @@ import { Film, MapPin, Play } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { lookPalette } from '@/lib/projects/preview';
 import { useAssetThumb, useVideoThumb } from '@/lib/projects/video-thumb';
+import { ReelFramePoster } from './reel-frame-poster';
 
 type PosterSize = 'sm' | 'md' | 'lg';
 
@@ -44,7 +45,8 @@ export function ProjectPoster({
   size = 'md',
   className,
 }: {
-  project?: Pick<ProjectSummary, 'styleId' | 'title' | 'format' | 'preview'>;
+  project?: Pick<ProjectSummary, 'styleId' | 'title' | 'format' | 'preview'> &
+    Partial<Pick<ProjectSummary, 'id' | 'updatedAt'>>;
   styleId?: string;
   title?: string;
   size?: PosterSize;
@@ -164,6 +166,15 @@ export function ProjectPoster({
               dark={dark}
               large={size === 'lg'}
             />
+            {project?.id && preview.heroKind === 'custom' && (
+              <ReelFramePoster
+                projectId={project.id}
+                updatedAt={project.updatedAt}
+                mode="custom-graphic"
+                allowLoad
+                fallbackBg={bg}
+              />
+            )}
           </div>
         </div>
       );
@@ -214,6 +225,8 @@ export function ProjectPoster({
   // 2. Motion-Graphic / Voiceover / Script projects (no source video)
   return (
     <MotionContentPoster
+      projectId={project?.id}
+      updatedAt={project?.updatedAt}
       preview={preview}
       title={resolvedTitle}
       styleId={resolvedStyleId}
@@ -426,6 +439,8 @@ function ReelGraphicMini({
 
 /** Live miniature composition for voiceover / script / motion-graphic projects. */
 function MotionContentPoster({
+  projectId,
+  updatedAt,
   preview,
   title,
   styleId,
@@ -437,6 +452,8 @@ function MotionContentPoster({
   size,
   className,
 }: {
+  projectId?: string;
+  updatedAt?: number;
   preview: ProjectPreview;
   title: string;
   styleId: string;
@@ -453,6 +470,18 @@ function MotionContentPoster({
   const kind = preview.heroKind;
   const headline = preview.headline ?? preview.excerpt ?? title;
   const bars = waveBars(title + (preview.excerpt ?? ''), 20);
+  const isReelMotion = Boolean(
+    preview.reelSceneCount || preview.reelLook || preview.heroKind === 'custom',
+  );
+  const liveFrame = projectId ? (
+    <ReelFramePoster
+      projectId={projectId}
+      updatedAt={updatedAt}
+      mode="full"
+      allowLoad={isReelMotion}
+      fallbackBg={bg}
+    />
+  ) : null;
 
   const gridStyle =
     styleId === 'studio-light' || styleId === 'keynote-clean'
@@ -477,6 +506,7 @@ function MotionContentPoster({
         >
           {/* eslint-disable-next-line @next/next/no-img-element -- project image asset */}
           <img src={assetThumb} alt="" className="block h-full w-full object-cover" />
+          {liveFrame}
         </div>
       );
     }
@@ -495,6 +525,7 @@ function MotionContentPoster({
         <span className="line-clamp-2 font-sans text-[9px] leading-[1.1] font-bold">
           {headline}
         </span>
+        {liveFrame}
       </div>
     );
   }
@@ -516,6 +547,7 @@ function MotionContentPoster({
             {headline}
           </p>
         </div>
+        {liveFrame}
       </div>
     );
   }
@@ -740,6 +772,7 @@ function MotionContentPoster({
           />
         ))}
       </div>
+      {liveFrame}
     </div>
   );
 }

@@ -9,8 +9,12 @@ vi.mock('@/lib/projects/video-thumb', () => ({
 }));
 
 import { ProjectPoster } from './project-poster';
+import { cacheReelPoster, clearReelPosterCache } from '@/lib/projects/reel-poster-cache';
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  clearReelPosterCache();
+});
 
 function baseSummary(over: Partial<ProjectSummary> = {}): ProjectSummary {
   return {
@@ -94,5 +98,56 @@ describe('ProjectPoster (spec 41)', () => {
     expect(screen.getByText('EXPLAINER')).toBeTruthy();
     expect(container.querySelector('img')).toBeNull();
     expect(container.innerHTML).not.toContain('40%');
+  });
+
+  it('mounts the live ReelFramePoster overlay when a cached motion-graphic Reel scene exists', () => {
+    cacheReelPoster('p-live', {
+      updatedAt: 200,
+      format: '16:9',
+      mode: 'full',
+      durationMs: 4000,
+      seekMs: 2400,
+      words: [],
+      assets: [],
+      plan: {
+        v: 1,
+        look: 'mono',
+        focus: { x: 0.5, y: 0.32 },
+        captions: false,
+        graphicOnly: true,
+        scenes: [
+          {
+            id: 'sc-1',
+            startMs: 0,
+            endMs: 4000,
+            layout: 'full',
+            bg: 'dark',
+            content: {
+              template: 'custom',
+              title: '99% Global Internet Schematic',
+              brief: 'Blueprint cross section',
+              html: '<div>99%</div>',
+              css: '',
+              script: 'return { seek() {} };',
+            },
+          },
+        ],
+      },
+    });
+    const project = baseSummary({
+      id: 'p-live',
+      title: '99% Global Internet Schematic',
+      format: '16:9',
+      preview: {
+        kind: 'motion',
+        reelLook: 'mono',
+        reelSceneCount: 6,
+        heroKind: 'custom',
+        headline: '99% Global Internet Schematic',
+        palette: ['#0B1220', '#F8FAFC', '#38BDF8'],
+      },
+    });
+    const { container } = render(<ProjectPoster project={project} size="md" />);
+    expect(container.querySelector('[data-testid="reel-frame-poster"]')).not.toBeNull();
   });
 });

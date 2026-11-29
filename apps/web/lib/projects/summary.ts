@@ -5,6 +5,7 @@ import {
   type ProjectSummary,
 } from '@motionpop/schemas';
 import { buildProjectPreview } from './preview';
+import { buildReelPosterEntry, cacheReelPoster } from './reel-poster-cache';
 
 /** Version sources that count as a generated graphic (design §2.2). */
 const AI_SOURCES = new Set(['ai-device', 'ai-cloud', 'ai-claude', 'plan']);
@@ -15,6 +16,17 @@ const AI_SOURCES = new Set(['ai-device', 'ai-cloud', 'ai-claude', 'plan']);
  * Carries a real content `preview` (spec 41) so cards never show generic look placeholders.
  */
 export function summarise(p: EditorProject): ProjectSummary {
+  if (p.reel && p.reel.scenes.length > 0) {
+    const posterEntry = buildReelPosterEntry({
+      updatedAt: p.updatedAt,
+      format: p.format,
+      reel: p.reel,
+      hasVideo: Boolean(p.video),
+      words: p.transcript.words,
+      assets: p.assets,
+    });
+    if (posterEntry) cacheReelPoster(p.id, posterEntry);
+  }
   const ordered = [...p.slots].sort((a, b) => a.startMs - b.startMs);
   const isReel = Boolean(p.reel && p.reel.scenes.length > 0 && ordered.length === 0);
   const reelScenes = isReel ? (p.reel?.scenes.length ?? 0) : 0;

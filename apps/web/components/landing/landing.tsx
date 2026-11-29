@@ -53,7 +53,7 @@ function useSignedIn() {
   return auth.status === 'signed-in' || auth.status === 'local';
 }
 
-/** The main call to action: sign up and start, or open the projects of a signed-in creator. */
+/** The main call to action: sign up into the dashboard, or open the projects of a signed-in creator. */
 function StartLink({
   className,
   short = false,
@@ -66,7 +66,7 @@ function StartLink({
   const signedIn = useSignedIn();
   return (
     <Link
-      href={signedIn ? '/dashboard' : '/sign-in?next=/start'}
+      href={signedIn ? '/dashboard' : '/sign-in?next=/dashboard'}
       className={cn(s.btn, onInk ? cn(s.btnPaper, s.btnOnInk) : s.btnInk, className)}
     >
       {signedIn ? (short ? 'Open app' : 'Open your projects') : 'Start free'}
@@ -85,7 +85,7 @@ function SignupOrOpen({ className }: { className?: string }) {
       {signedIn ? (
         <SignupCTA href="/dashboard">Open your projects</SignupCTA>
       ) : (
-        <SignupCTA href="/sign-in?next=/start" />
+        <SignupCTA href="/sign-in?next=/dashboard" />
       )}
     </div>
   );
