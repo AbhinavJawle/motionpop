@@ -184,6 +184,37 @@ export function fitStroke(stroke: readonly Pt[]): FittedStroke {
 }
 
 /**
+ * The exact bounds of a stored shape for geometric hit-testing (no `MIN_REGION_AREA` blow-up, so a
+ * tight circle around a single icon, badge, or word never spills onto neighboring headings).
+ */
+export function hitRegionOf(shape: NoteShape, aspect = 1): Region {
+  const v = shape.points.map(clamp01);
+  if (shape.kind === 'circle') {
+    const cx = v[0] ?? 0.5;
+    const cy = v[1] ?? 0.5;
+    const rx = Math.max(0.012, v[2] ?? 0.03);
+    const ry = Math.max(0.012, v.length >= 4 ? (v[3] ?? rx) : Math.min(1, rx * aspect));
+    const x0 = Math.max(0, cx - rx);
+    const y0 = Math.max(0, cy - ry);
+    const x1 = Math.min(1, cx + rx);
+    const y1 = Math.min(1, cy + ry);
+    return { x: x0, y: y0, w: Math.max(0.01, x1 - x0), h: Math.max(0.01, y1 - y0) };
+  }
+  const pts: Pt[] = [];
+  for (let i = 0; i + 1 < v.length; i += 2) pts.push({ x: v[i] as number, y: v[i + 1] as number });
+  if (pts.length === 0) return { x: 0.45, y: 0.45, w: 0.1, h: 0.1 };
+  const b = boundsOf(pts);
+  const w = Math.max(0.02, b.x1 - b.x0);
+  const h = Math.max(0.02, b.y1 - b.y0);
+  return {
+    x: Math.max(0, Math.min(1 - w, b.x0)),
+    y: Math.max(0, Math.min(1 - h, b.y0)),
+    w,
+    h,
+  };
+}
+
+/**
  * The region a stored shape is about: its bounds, grown to `MIN_REGION_AREA`, inside the frame.
  * `aspect` is the frame's width over its height: a 3-value circle `[cx, cy, r]` is a true circle
  * whose radius is `r` of the frame's width, so it is `r × aspect` of the height.

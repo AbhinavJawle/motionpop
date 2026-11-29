@@ -49,7 +49,7 @@ import { composite, fixReelScene, setReel, setReelNoteStatus } from '@/lib/comma
 import { newSpendKey, type CreditsClient } from '@/lib/credits/client';
 import { spendWithUi } from '@/lib/credits/spend-with-ui';
 import { seekPreview } from '@/lib/editor/preview-bridge';
-import { cropRect, regionOf, type Region } from '@/lib/notes/geometry';
+import { cropRect, hitRegionOf, regionOf, type Region } from '@/lib/notes/geometry';
 import { jpegBase64 } from '@/lib/notes/note-fix';
 import type { EditorStore } from '@/lib/stores/editor';
 import type { ReelTarget } from './note-look';
@@ -185,8 +185,9 @@ export async function runReelNoteFix(
   const stageFormat: Format = isNoVideoReel ? project.format : '9:16';
   const stage = stageSizeForFormat(stageFormat);
   const region = regionOf(note.shape, stage.w / stage.h);
+  const hitRegion = hitRegionOf(note.shape, stage.w / stage.h);
   const seen: { target: ReelTarget; image?: string | undefined } = await Promise.resolve()
-    .then(() => deps.look(region, cropRect(region), sceneId))
+    .then(() => deps.look(hitRegion, cropRect(region), sceneId))
     .catch(() => ({ target: { parts: [], texts: [], pictures: [] } }));
 
   const words = project.transcript.words.map((w) => ({

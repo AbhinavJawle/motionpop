@@ -22,7 +22,7 @@ import type { Router, TaskDef } from '../router';
 import { findWordRun, type ReelNoteContext } from './note';
 import { cut } from './text';
 
-export const REEL_NOTE_LOCAL_PROMPT_VERSION = 'v8';
+export const REEL_NOTE_LOCAL_PROMPT_VERSION = 'v9';
 
 export interface CircledElementInfo {
   selector: string;
@@ -134,6 +134,7 @@ Examples:
 ONLY return action="escalate" for brand-new complex animations, fetching new photos/logos/illustrations, or full artwork redesigns.
 Rules:
 - NEVER put CSS (like font-size, font-weight, transform, color) in field="title", "kicker", "sub", "tag", "hook", or "replace"; ALWAYS use field="style" for visual/typography styling.
+- OMIT "template", "bg", and "layout" unless the user explicitly asked to swap template, background, or layout.
 - NEVER put "speaker" in "from" or "to" for field="remove".
 - Any circled non-text symbol/emoji/icon/shape/image removal -> field="remove", to="element".
 - "remove this"/"delete this" removes ONLY what was circled; use to="graphic" ONLY when user asks for the whole graphic.
@@ -1010,9 +1011,10 @@ function splitListParts(raw: string, maxLen: number, maxCount: number): string[]
 function buildSwappedContent(
   tpl: ReelNoteLocalSwapTemplate,
   scene: ReelScene,
-  rawTo: string,
+  rawToInput: string,
   rawFrom: string,
 ): ReelScene['content'] | null {
+  const rawTo = looksLikeCssDeclarations(rawToInput) ? '' : rawToInput;
   const existing = extractSceneTexts(scene.content);
   const existingCombined =
     scene.content.template === 'counter'
@@ -1528,6 +1530,16 @@ export interface AppliedLocalReelNote {
 const CUSTOM_UNSUPPORTED_FIELDS = new Set<ReelNoteLocalField>(['add_item']);
 
 const SAFE_ELEMENT_SELECTOR_RE = /^#mp-scene(?:\s*>\s*[a-z][a-z0-9-]*:nth-child\(\d+\)){1,12}$/i;
+const SAFE_BUILTIN_SELECTOR_RE = /^(?:\s*>\s*[a-z][a-z0-9-]*:nth-child\(\d+\)){1,10}$/i;
+
+const NOTE_WANTS_TEMPLATE_SWAP_RE =
+  /^(?:headline|title\s+card|counter|punch|punchline|cta|list|checklist|compare|comparison|statement|quote|progress|terminal|chart|bar\s+chart|line\s+chart|flow|flowchart)$|\b(swap|convert|turn\s+(?:this|it)\s+into|switch\s+(?:this|it)?\s*to|change\s+(?:this|it)?\s*(?:into|to\s+a)|make\s+(?:this|it)\s+(?:a|an)\s+(?:headline|title\s+card|counter|punch|punchline|cta|list|checklist|compare|comparison|statement|quote|progress|terminal|chart|bar\s+chart|line\s+chart|flow|flowchart)|use\s+(?:a|the)?\s*(?:headline|counter|punch|punchline|cta|list|checklist|compare|statement|quote|progress|terminal|chart|flow)(?:\s+template)?)\b/i;
+
+const NOTE_WANTS_BG_RE =
+  /\b(dark|darker|black|night|light|lighter|white|bright|cream|warm|bg|background|mode)\b/i;
+
+const NOTE_WANTS_LAYOUT_RE =
+  /\b(layout|split|card|pip|picture\s+in\s+picture|full\s*screen|fullscreen|\bfull\b|speaker|just\s+(?:show\s+)?me|only\s+me|no\s+graphic)\b/i;
 
 /** Generic/deictic/part nouns that Nano may emit in `from`/`to` when removing a circled visual element. */
 const NON_LITERAL_REMOVE_TARGETS = new Set([
@@ -1702,7 +1714,9 @@ function isMisroutedStyleEdit(
     field !== 'sub' &&
     field !== 'replace' &&
     field !== 'tag' &&
-    field !== 'hook'
+    field !== 'hook' &&
+    field !== 'swap' &&
+    field !== 'add_item'
   ) {
     return false;
   }
@@ -1766,15 +1780,39 @@ function looksLikeVisualStyleSpec(raw: string): boolean {
   return Object.prototype.hasOwnProperty.call(COLOR_KEYWORDS, s);
 }
 
+/** Surgically hides a single circled element inside a built-in scene via its relative graphic selector. */
+export function applyBuiltInElementHide(scene: ReelScene, selector: string): ReelScene | null {
+  if (scene.content.template === 'custom') return null;
+  const safeId = scene.id.replace(/[^a-zA-Z0-9_-]/g, '');
+  const sel = selector.trim();
+  if (!safeId || !SAFE_BUILTIN_SELECTOR_RE.test(sel)) return null;
+  const rule = `[data-reel-scene="${safeId}"] [data-reel-part="graphic"] ${sel} { display: none !important; visibility: hidden !important; opacity: 0 !important; }`;
+  const nextCss = `${(scene.css ?? '').trimEnd()}\n${rule}`.trim();
+  if (nextCss.length > 2000) return null;
+  return { ...scene, css: nextCss };
+}
+
 /**
  * Compiles safe visual CSS overrides for built-in reel templates (`headline`, `counter`, `punch`,
- * `list`, `quote`, `statement`, etc.) scoped strictly to `[data-reel-scene="<id>"] [data-reel-part="graphic"]`.
+ * `list`, `quote`, `statement`, etc.) scoped strictly to `[data-reel-scene="<id>"] [data-reel-part="graphic"]`
+ * (or to one specific circled child element inside it when `target` provides a safe relative selector).
  */
-export function applyBuiltInSceneStyle(scene: ReelScene, rawSpec: string): ReelScene | null {
+export function applyBuiltInSceneStyle(
+  scene: ReelScene,
+  rawSpec: string,
+  target?: CircledElementInfo | undefined,
+): ReelScene | null {
   const spec = rawSpec.trim();
   if (!spec || scene.content.template === 'custom') return null;
   const safeId = scene.id.replace(/[^a-zA-Z0-9_-]/g, '');
   if (!safeId) return null;
+  const relSel = target?.selector?.trim() ?? '';
+  const hasSpecific = SAFE_BUILTIN_SELECTOR_RE.test(relSel);
+  const leafTag = hasSpecific
+    ? /([a-z][a-z0-9-]*):nth-child\(\d+\)$/i.exec(relSel)?.[1]?.toLowerCase()
+    : undefined;
+  const isInlineTag = Boolean(leafTag && INLINE_HTML_TAGS.has(leafTag));
+  const isSvgTarget = target?.kind === 'icon' || target?.kind === 'svg';
 
   const boxDecls: string[] = [];
   const textDecls: string[] = [];
@@ -1864,17 +1902,25 @@ export function applyBuiltInSceneStyle(scene: ReelScene, rawSpec: string): ReelS
   if (transforms.length > 0) {
     boxDecls.push(`transform: ${transforms.join(' ')} !important;`);
     boxDecls.push('transform-origin: center center !important;');
+    if (isSvgTarget) boxDecls.push('transform-box: fill-box !important;');
+    else if (isInlineTag) boxDecls.push('display: inline-block !important;');
   }
   if (boxDecls.length === 0 && textDecls.length === 0 && !recolor) return null;
 
   const rootSel = `[data-reel-scene="${safeId}"] [data-reel-part="graphic"]`;
+  const targetSel = hasSpecific ? `${rootSel} ${relSel}` : rootSel;
   const rules: string[] = [];
-  if (boxDecls.length > 0) rules.push(`${rootSel} > * { ${boxDecls.join(' ')} }`);
-  if (textDecls.length > 0) rules.push(`${rootSel}, ${rootSel} * { ${textDecls.join(' ')} }`);
+  if (boxDecls.length > 0) {
+    rules.push(`${hasSpecific ? targetSel : `${rootSel} > *`} { ${boxDecls.join(' ')} }`);
+  }
+  if (textDecls.length > 0) {
+    rules.push(`${targetSel}, ${targetSel} * { ${textDecls.join(' ')} }`);
+  }
   if (recolor) {
+    const svgScope = hasSpecific ? targetSel : `${rootSel} svg`;
     rules.push(
-      `${rootSel} svg [stroke]:not([stroke="none"]) { stroke: ${recolor} !important; }`,
-      `${rootSel} svg [fill]:not([fill="none"]) { fill: ${recolor} !important; }`,
+      `${svgScope} [stroke]:not([stroke="none"]) { stroke: ${recolor} !important; }`,
+      `${svgScope} [fill]:not([fill="none"]) { fill: ${recolor} !important; }`,
     );
   }
   const nextCss = `${(scene.css ?? '').trimEnd()}\n${rules.join('\n')}`.trim();
@@ -2463,7 +2509,8 @@ export function applyReelNoteLocal(
   const to = out.to?.trim() ?? '';
   const from = out.from?.trim() ?? '';
   const primaryElement = opts.circledElements?.find((e) => SAFE_ELEMENT_SELECTOR_RE.test(e.selector));
-  const anyElement = primaryElement ?? opts.circledElements?.[0];
+  const primaryBuiltInElement = opts.circledElements?.find((e) => SAFE_BUILTIN_SELECTOR_RE.test(e.selector));
+  const anyElement = primaryElement ?? primaryBuiltInElement ?? opts.circledElements?.[0];
 
   // 1. Explicit removal (`field: 'remove'`): surgical sub-element removal first, whole graphic only when asked.
   if (out.field === 'remove') {
@@ -2555,19 +2602,33 @@ export function applyReelNoteLocal(
     const explicitWhole =
       opts.noteText !== undefined ? EXPLICIT_WHOLE_RE.test(opts.noteText) : target === 'graphic';
 
-    // Helper: hide the best-matched circled visual element (SVG symbol, icon, image, badge, box) on custom scenes.
+    // Helper: hide the best-matched circled visual element (SVG symbol, icon, image, badge, box) on custom or built-in scenes.
     const tryHideCircledElement = (): AppliedLocalReelNote | null => {
-      if (nextScene.content.template !== 'custom' || !primaryElement) return null;
-      const hidden = applyCustomElementHide(nextScene.content, primaryElement.selector);
+      if (nextScene.content.template === 'custom') {
+        if (!primaryElement) return null;
+        const hidden = applyCustomElementHide(nextScene.content, primaryElement.selector);
+        if (!hidden) return null;
+        const parsed = ReelSceneSchema.safeParse({ ...nextScene, content: hidden });
+        if (!parsed.success) return null;
+        return {
+          changed: true,
+          escalate: false,
+          scene: parsed.data,
+          captions: [],
+          message: msg || `Removed ${primaryElement.label}`.slice(0, 140),
+        };
+      }
+      if (!primaryBuiltInElement) return null;
+      const hidden = applyBuiltInElementHide(nextScene, primaryBuiltInElement.selector);
       if (!hidden) return null;
-      const parsed = ReelSceneSchema.safeParse({ ...nextScene, content: hidden });
+      const parsed = ReelSceneSchema.safeParse(hidden);
       if (!parsed.success) return null;
       return {
         changed: true,
         escalate: false,
         scene: parsed.data,
         captions: [],
-        message: msg || `Removed ${primaryElement.label}`.slice(0, 140),
+        message: msg || `Removed ${primaryBuiltInElement.label}`.slice(0, 140),
       };
     };
 
@@ -2696,13 +2757,24 @@ export function applyReelNoteLocal(
     return { changed: false, escalate: true, scene: ctx.scene, captions: [], message: msg };
   }
 
-  // 2. Template swap (`field: 'swap'` or `out.template` provided): works on any scene (even replacing custom).
-  if (out.template && (out.field === 'swap' || out.field === undefined || out.template !== nextScene.content.template)) {
+  // 2. Template swap (`field: 'swap'` or bare `out.template`): ONLY when the user explicitly asked
+  // to swap templates and `to` is not CSS. Chrome Gemini Nano's constrained decoder often fills
+  // optional enum fields (`template: "headline"`) even on `field: "style"` edits — never let a
+  // hallucinated `template` destroy a scene or dump CSS into a new headline!
+  const allowTemplateSwap =
+    Boolean(out.template) &&
+    (out.field === 'swap' || out.field === undefined) &&
+    !looksLikeCssDeclarations(to) &&
+    (opts.noteText === undefined || NOTE_WANTS_TEMPLATE_SWAP_RE.test(opts.noteText));
+  if (allowTemplateSwap && out.template) {
     const swapped = buildSwappedContent(out.template, nextScene, to, from);
     if (swapped) {
       const speakerTpl = swapped.template === 'punch' || swapped.template === 'cta';
       const defaultGraphicLayout = ctx.look === 'cream' ? 'card' : 'split';
-      const rawLayout = out.layout;
+      const rawLayout =
+        opts.noteText === undefined || NOTE_WANTS_LAYOUT_RE.test(opts.noteText)
+          ? out.layout
+          : undefined;
       const layout = speakerTpl
         ? 'speaker'
         : rawLayout && rawLayout !== 'speaker'
@@ -2714,7 +2786,10 @@ export function applyReelNoteLocal(
           : nextScene.layout === 'speaker'
             ? defaultGraphicLayout
             : nextScene.layout;
-      const rawBg = out.bg ?? nextScene.bg ?? (ctx.look === 'cream' ? 'cream' : 'light');
+      const rawBg =
+        (opts.noteText === undefined || NOTE_WANTS_BG_RE.test(opts.noteText) ? out.bg : undefined) ??
+        nextScene.bg ??
+        (ctx.look === 'cream' ? 'cream' : 'light');
       const bg = rawBg === 'cream' && ctx.look === 'mono' ? 'light' : rawBg;
       const candidate: ReelScene = {
         ...nextScene,
@@ -2737,18 +2812,22 @@ export function applyReelNoteLocal(
   }
 
   // Custom scenes support bg, layout, tag, hook, caption, swap, surgical remove, and HTML text/stat edits.
-  // Only structural custom code operations (adding new DOM items, swapping Lucide icons, template style toggles) escalate.
+  // Only structural custom code operations (adding new DOM items) escalate.
   if (
     ctx.scene.content.template === 'custom' &&
     out.field !== undefined &&
-    CUSTOM_UNSUPPORTED_FIELDS.has(out.field)
+    CUSTOM_UNSUPPORTED_FIELDS.has(out.field) &&
+    !isMisroutedStyleEdit(out.field, to, opts.noteText)
   ) {
     return { changed: false, escalate: true, scene: ctx.scene, captions: [], message: msg };
   }
 
-  // 3. Layout change (either via `layout` or `field: 'layout'`).
+  // 3. Layout change (either via `layout` or `field: 'layout'`). Ignore hallucinated optional
+  // `out.layout` when the user's note never asked to change the layout.
+  const allowOptionalLayout =
+    out.field === 'layout' || opts.noteText === undefined || NOTE_WANTS_LAYOUT_RE.test(opts.noteText);
   const rawLayout =
-    out.layout ??
+    (allowOptionalLayout ? out.layout : undefined) ??
     (out.field === 'layout' ? ReelLayoutSchema.safeParse(to.toLowerCase()).data : undefined);
   const wantedLayout =
     rawLayout === 'card' && ctx.look === 'mono'
@@ -2769,9 +2848,13 @@ export function applyReelNoteLocal(
     }
   }
 
-  // 4. Background change (either via `bg` or `field: 'bg'`), normalized for look.
+  // 4. Background change (either via `bg` or `field: 'bg'`), normalized for look. Ignore
+  // hallucinated optional `out.bg` when the user's note never asked to change background/color mode.
+  const allowOptionalBg =
+    out.field === 'bg' || opts.noteText === undefined || NOTE_WANTS_BG_RE.test(opts.noteText);
   const rawBg =
-    out.bg ?? (out.field === 'bg' ? ReelBgSchema.safeParse(to.toLowerCase()).data : undefined);
+    (allowOptionalBg ? out.bg : undefined) ??
+    (out.field === 'bg' ? ReelBgSchema.safeParse(to.toLowerCase()).data : undefined);
   const wantedBg = rawBg === 'cream' && ctx.look === 'mono' ? 'light' : rawBg;
   if (wantedBg !== undefined && wantedBg !== nextScene.bg) {
     nextScene = { ...nextScene, bg: wantedBg };
@@ -3066,7 +3149,10 @@ export function applyReelNoteLocal(
       nextContent = toggled as Record<string, unknown>;
       changed = true;
     } else {
-      const styledBuiltIn = applyBuiltInSceneStyle(nextScene, to);
+      const circled = (opts.circledTexts ?? []).map((t) => t.trim()).filter(Boolean);
+      const broadCircle = circled.length >= 2 && circledCoversScene(nextScene, circled);
+      const builtInTarget = broadCircle ? undefined : primaryBuiltInElement;
+      const styledBuiltIn = applyBuiltInSceneStyle(nextScene, to, builtInTarget);
       if (styledBuiltIn) {
         nextScene = styledBuiltIn;
         changed = true;
@@ -3102,6 +3188,18 @@ export function applyReelNoteLocal(
       captions.push({ find: from, replace: to });
       changed = true;
     }
+  }
+
+  // Hard safety invariant: NEVER let CSS declarations leak into visible scene text, tag, or hook.
+  const prevTexts = new Set(extractSceneTexts(ctx.scene.content).map((s) => s.toLowerCase()));
+  const leakedCssInText =
+    extractSceneTexts(nextScene.content).some(
+      (t) => !prevTexts.has(t.toLowerCase()) && looksLikeCssDeclarations(t),
+    ) ||
+    (nextScene.tag !== ctx.scene.tag && Boolean(nextScene.tag && looksLikeCssDeclarations(nextScene.tag))) ||
+    (typeof nextHook === 'string' && looksLikeCssDeclarations(nextHook));
+  if (leakedCssInText) {
+    return { changed: false, escalate: true, scene: ctx.scene, captions: [], message: msg };
   }
 
   // A named field that changed nothing means the edit didn't land: never report a half edit
@@ -3207,7 +3305,11 @@ export function tryDeterministicReelNote(
       return attempt({ action: 'edit', field: 'remove', to: 'hook', message: 'Removed the hook' });
     }
     const circled = (opts.circledTexts ?? []).map((t) => t.trim()).filter(Boolean);
-    const hasVisualElem = Boolean(opts.circledElements?.some((e) => SAFE_ELEMENT_SELECTOR_RE.test(e.selector)));
+    const hasVisualElem = Boolean(
+      opts.circledElements?.some(
+        (e) => SAFE_ELEMENT_SELECTOR_RE.test(e.selector) || SAFE_BUILTIN_SELECTOR_RE.test(e.selector),
+      ),
+    );
     // Part of the graphic circled: remove only that part, or nothing (never the whole scene).
     if (circled.length > 0 && !circledCoversScene(ctx.scene, circled)) {
       return attempt({

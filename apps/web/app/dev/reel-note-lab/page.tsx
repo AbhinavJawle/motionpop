@@ -7,7 +7,7 @@ import { EditorProjectSchema, reelSceneData, type ReelPlan } from '@motionpop/sc
 import { useEffect, useRef } from 'react';
 import type { Route } from '@/lib/ai/route';
 import { addReelNote } from '@/lib/commands';
-import { cropRect, regionOf, type NoteShape } from '@/lib/notes/geometry';
+import { cropRect, hitRegionOf, regionOf, type NoteShape } from '@/lib/notes/geometry';
 import { loadReelCustomAssets } from '@/lib/reel/custom-assets';
 import { runReelNoteFix } from '@/lib/reel/note-fix';
 import { lookAtReel } from '@/lib/reel/use-reel-note-fix';
@@ -220,8 +220,9 @@ export default function ReelNoteLabPage() {
         const s = sceneAt(sceneId);
         if (!s) return null;
         await seek(Math.round((s.startMs + s.endMs) / 2));
-        const region = regionOf(shape, 720 / 1280);
-        const seen = await lookAtReel(region, cropRect(region), sceneId);
+        const region = hitRegionOf(shape, 720 / 1280);
+        const crop = cropRect(regionOf(shape, 720 / 1280));
+        const seen = await lookAtReel(region, crop, sceneId);
         return { region, target: seen.target, imageBytes: seen.image?.length ?? 0 };
       },
       /** Real `runReelNoteFix` (device route) with a scripted on-device answer. */

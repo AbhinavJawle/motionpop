@@ -193,26 +193,111 @@ export function readReelTarget(
         if (!out.pictures.includes(d)) out.pictures.push(d);
         if (out.pictures.length >= 4) break;
       }
-      // Also notice circled <svg> icons on built-in templates so Nano knows a symbol was circled.
-      const builtInIcons: CustomHitElement[] = [];
-      for (const svg of sceneHost.querySelectorAll<SVGElement>('[data-reel-part="graphic"] svg')) {
-        if (!shown(svg, stageEl)) continue;
-        const b = boxIn(svg, stage);
-        if (!b) continue;
-        const o = overlap(b, reg);
-        if (o <= 0) continue;
-        const score = circledScore(o, area(b), regArea);
-        if (score >= 0.25) {
-          builtInIcons.push({
-            selector: '',
-            kind: 'icon',
-            label: 'template icon/symbol',
-            score,
-          });
-          break;
+      // Geometric element hit-test inside built-in `[data-reel-part="graphic"]` (skipped for custom
+      // scenes whose iframe reports its own `#mp-scene > ...` selectors via `hitTestCustomIframeDetailed`).
+      const graphicRoot = sceneHost.querySelector<HTMLElement>('[data-reel-part="graphic"]');
+      const isCustomScene = Boolean(sceneHost.querySelector('iframe[data-reel-custom]'));
+      if (graphicRoot && !isCustomScene && shown(graphicRoot, stageEl)) {
+        const gBox = boxIn(graphicRoot, stage);
+        const gW = gBox ? Math.max(1e-6, gBox.x1 - gBox.x0) : 1;
+        const gH = gBox ? Math.max(1e-6, gBox.y1 - gBox.y0) : 1;
+        const selectorInGraphic = (el: Element): string | null => {
+          const steps: string[] = [];
+          let cur: Element | null = el;
+          while (cur && cur !== graphicRoot && steps.length < 10) {
+            const parent: Element | null = cur.parentElement;
+            if (!parent) return null;
+            const tag = cur.localName.toLowerCase();
+            if (!/^[a-z][a-z0-9-]*$/.test(tag)) return null;
+            let idx = 1;
+            for (let sib = cur.previousElementSibling; sib; sib = sib.previousElementSibling) idx += 1;
+            steps.push(`${tag}:nth-child(${idx})`);
+            cur = parent;
+          }
+          if (cur !== graphicRoot || steps.length === 0) return null;
+          return `> ${steps.reverse().join(' > ')}`;
+        };
+        const SKIP_BUILTIN = new Set(['style', 'script', 'defs', 'clippath', 'lineargradient', 'radialgradient', 'stop', 'mask', 'filter']);
+        const SVG_LEAF = new Set(['path', 'circle', 'rect', 'polygon', 'polyline', 'ellipse', 'line', 'use', 'g']);
+        interface BuiltInCand {
+          el: Element;
+          selector: string;
+          kind: CustomHitElement['kind'];
+          label: string;
+          text?: string;
+          score: number;
+          elArea: number;
+        }
+        const candsBuiltIn: BuiltInCand[] = [];
+        const compactSvgs = new Set<Element>();
+        for (const el of graphicRoot.querySelectorAll('*')) {
+          const tag = el.localName.toLowerCase();
+          if (SKIP_BUILTIN.has(tag) || !shown(el, stageEl)) continue;
+          const b = boxIn(el, stage);
+          if (!b) continue;
+          const wRel = (b.x1 - b.x0) / gW;
+          const hRel = (b.y1 - b.y0) / gH;
+          // Skip full-panel column wrapper so circling one heading/icon/word targets JUST that part.
+          if (wRel > 0.85 && hRel > 0.85 && el.children.length > 0) continue;
+          if (tag === 'svg' && wRel <= 0.45 && hRel <= 0.45) compactSvgs.add(el);
+          if (SVG_LEAF.has(tag)) {
+            const ownerSvg = el.closest('svg');
+            if (ownerSvg && compactSvgs.has(ownerSvg)) continue;
+          }
+          const o = overlap(b, reg);
+          if (o <= 0) continue;
+          const elArea = Math.max(1e-6, area(b));
+          const coverEl = o / elArea;
+          const coverReg = o / regArea;
+          if (coverEl < 0.25 && coverReg < 0.2) continue;
+          const selector = selectorInGraphic(el);
+          if (!selector) continue;
+          const txt = clean(el.textContent).slice(0, 60);
+          const kind: CustomHitElement['kind'] =
+            tag === 'img'
+              ? 'image'
+              : tag === 'svg'
+                ? 'icon'
+                : SVG_LEAF.has(tag)
+                  ? 'svg'
+                  : txt
+                    ? 'text'
+                    : 'box';
+          const label =
+            kind === 'icon'
+              ? 'template icon/symbol'
+              : kind === 'image'
+                ? 'image'
+                : txt
+                  ? `${tag} "${txt.slice(0, 36)}"`
+                  : tag;
+          const iou = o / Math.max(1e-6, elArea + regArea - o);
+          const unitBonus = kind === 'icon' || kind === 'image' ? 0.14 : 0;
+          const score = Math.min(1, circledScore(o, elArea, regArea) * 0.5 + iou * 0.5 + unitBonus);
+          candsBuiltIn.push({ el, selector, kind, label, ...(txt ? { text: txt } : {}), score, elArea });
+        }
+        candsBuiltIn.sort((a, b) => b.score - a.score || a.elArea - b.elArea);
+        const picked: BuiltInCand[] = [];
+        for (const c of candsBuiltIn) {
+          if (picked.length >= 4) break;
+          const dup = picked.some(
+            (p) =>
+              (p.el.contains(c.el) || c.el.contains(p.el)) &&
+              Math.abs(p.elArea - c.elArea) < Math.max(p.elArea, c.elArea) * 0.3,
+          );
+          if (dup) continue;
+          picked.push(c);
+        }
+        if (picked.length > 0) {
+          out.elements = picked.map((p) => ({
+            selector: p.selector,
+            kind: p.kind,
+            label: p.label,
+            ...(p.text ? { text: p.text } : {}),
+            score: Number(p.score.toFixed(3)),
+          }));
         }
       }
-      if (builtInIcons.length > 0) out.elements = builtInIcons;
     }
   } catch {
     // Whatever was read stays; the note goes with less context.

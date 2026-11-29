@@ -1335,5 +1335,48 @@ describe('reel.note.local surgical edits (audit 2026-11-28)', () => {
     const customNotBoldCss = (customNotBold.scene.content as Extract<ReelScene['content'], { template: 'custom' }>).css;
     expect(customNotBoldCss).toContain('font-weight: 400 !important;');
     expect(customNotBoldCss).not.toContain('font-weight: 800');
+
+    // Exact IMG_4119.jpg regression: Nano hallucinates optional `template: "headline"`, `bg`, `layout`
+    // alongside `field: "style", to: "font-weight:400"` on a custom or counter scene!
+    // Must NEVER wipe out the custom graphic into a headline titled "FONT-WEIGHT:400", and must
+    // NEVER flip layout or bg when the note didn't ask for it!
+    const customHallucinatedTemplate = applyReelNoteLocal(
+      ctxOf(custom),
+      {
+        action: 'edit',
+        field: 'style',
+        template: 'headline',
+        bg: 'light',
+        layout: 'split',
+        to: 'font-weight:400',
+        message: 'Made not bold',
+      },
+      { circledElements: customTarget, noteText: 'make this not bold' },
+    );
+    expect(customHallucinatedTemplate.changed).toBe(true);
+    expect(customHallucinatedTemplate.scene.content.template).toBe('custom');
+    expect(customHallucinatedTemplate.scene.layout).toBe(custom.layout);
+    expect(customHallucinatedTemplate.scene.bg).toBe(custom.bg);
+    expect(
+      (customHallucinatedTemplate.scene.content as Extract<ReelScene['content'], { template: 'custom' }>).css,
+    ).toContain('font-weight: 400 !important;');
+
+    // Built-in surgical element styling: when a specific child selector is circled, ONLY that child is styled.
+    const builtInTitleOnly = applyReelNoteLocal(
+      ctxOf(headline),
+      { action: 'edit', field: 'style', to: 'color:#FF6A3D; font-weight:400', message: 'Styled title' },
+      {
+        circledTexts: ['AI edits your reel'],
+        circledElements: [{ selector: '> div:nth-child(1) > div:nth-child(2)', kind: 'text', label: 'div "AI edits your reel"' }],
+        noteText: 'make this coral and not bold',
+      },
+    );
+    expect(builtInTitleOnly.changed).toBe(true);
+    expect(builtInTitleOnly.scene.css).toContain(
+      `[data-reel-scene="${headline.id}"] [data-reel-part="graphic"] > div:nth-child(1) > div:nth-child(2)`,
+    );
+    expect(builtInTitleOnly.scene.css).not.toContain(
+      `[data-reel-scene="${headline.id}"] [data-reel-part="graphic"] * {`,
+    );
   });
 });
