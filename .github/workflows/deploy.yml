@@ -1,0 +1,128 @@
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: ['CI']
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      deploy_rules:
+        description: 'Deploy Firestore & Storage rules'
+        type: boolean
+        default: true
+      deploy_render:
+        description: 'Rebuild & deploy Cloud Run motionpop-render job'
+        type: boolean
+        default: true
+      deploy_web:
+        description: 'Manually trigger Firebase App Hosting rollout (auto-deploys via GitHub link)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
+env:
+  GCP_PROJECT: motionpop-48409
+
+jobs:
+  changes:
+    if: >-
+      (github.event_name == 'workflow_dispatch' ||
+       github.event.workflow_run.conclusion == 'success') &&
+      vars.GCP_WIF_PROVIDER != '' &&
+      vars.GCP_DEPLOY_SA != ''
+    runs-on: ubuntu-latest
+    outputs:
+      rules: ${{ steps.detect.outputs.rules }}
+      render: ${{ steps.detect.outputs.render }}
+      web: ${{ steps.detect.outputs.web }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 2
+      - id: detect
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "rules=${{ inputs.deploy_rules }}" >> "$GITHUB_OUTPUT"
+            echo "render=${{ inputs.deploy_render }}" >> "$GITHUB_OUTPUT"
+            echo "web=${{ inputs.deploy_web }}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CHANGED=$(git diff --name-only HEAD~1 HEAD || true)
+          echo "Changed files:"
+          echo "$CHANGED"
+
+          if echo "$CHANGED" | grep -qE '^(firestore\.rules|firestore\.indexes\.json|storage\.rules)$'; then
+            echo "rules=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "rules=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if echo "$CHANGED" | grep -qE '^(services/render/|packages/motion/|packages/schemas/|pnpm-lock\.yaml)'; then
+            echo "render=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "render=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          # Firebase App Hosting (motionpop-web) auto-rolls out from GitHub main.
+          echo "web=false" >> "$GITHUB_OUTPUT"
+
+  deploy-rules:
+    needs: changes
+    if: needs.changes.outputs.rules == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+      - run: npx -y firebase-tools@latest deploy --only firestore,storage --project "${GCP_PROJECT}" --non-interactive
+
+  deploy-render:
+    needs: changes
+    if: needs.changes.outputs.render == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ env.GCP_PROJECT }}
+      - run: MP_GCP_PROJECT="${GCP_PROJECT}" ./services/render/deploy.sh
+
+  deploy-web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+      - run: npx -y firebase-tools@latest deploy --only apphosting --project "${GCP_PROJECT}" --non-interactive --force
