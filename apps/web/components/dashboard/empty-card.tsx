@@ -1,16 +1,15 @@
 'use client';
 
-import { Film } from 'lucide-react';
+import { AudioLines, Film } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { SampleVideoModal } from '@/components/intake/sample-video-modal';
+import { SampleVoiceoverModal } from '@/components/intake/sample-voiceover-modal';
 import { PipLoop } from '@/components/landing/pip-loop';
 import { btn, Bubble, paper, poster } from '@/components/paper/kit';
-import { toast } from '@/components/ui/toast';
 import { cn } from '@/lib/cn';
 import { DASHBOARD_COPY as C } from '@/lib/dashboard/copy';
-import { CONFIGURE, handOffSample } from '@/lib/intake/hand-off';
 import { springPop } from '@/lib/motion/presets';
 
 export type CatchState = 'idle' | 'over' | 'caught';
@@ -37,20 +36,8 @@ export function CatchPill() {
 export function EmptyCard({ drag, onWake }: { drag: CatchState; onWake: () => void }) {
   const router = useRouter();
   const catching = drag !== 'idle';
-  const [busy, setBusy] = useState(false);
   const [samplesOpen, setSamplesOpen] = useState(false);
-
-  // One tap: the sample goes straight to the configure screen, like Start's sample button.
-  const trySample = async () => {
-    if (busy) return;
-    setBusy(true);
-    const r = await handOffSample();
-    if (r.ok) router.push(CONFIGURE);
-    else {
-      toast.error(r.message);
-      setBusy(false);
-    }
-  };
+  const [voiceoversOpen, setVoiceoversOpen] = useState(false);
 
   return (
     <section
@@ -93,11 +80,12 @@ export function EmptyCard({ drag, onWake }: { drag: CatchState; onWake: () => vo
               </button>
               <button
                 type="button"
-                disabled={busy}
-                onClick={() => void trySample()}
+                data-testid="empty-sample-voiceovers"
+                onClick={() => setVoiceoversOpen(true)}
                 className={btn('paper', 'lg')}
               >
-                {C.empty.sample}
+                <AudioLines className="size-4" strokeWidth={2.2} aria-hidden />
+                Try voiceovers
               </button>
               <button type="button" onClick={onWake} className={paper.link}>
                 Paste a script
@@ -111,6 +99,7 @@ export function EmptyCard({ drag, onWake }: { drag: CatchState; onWake: () => vo
         <PipLoop name="juggle" className="size-[300px] select-none" />
       </div>
       <SampleVideoModal open={samplesOpen} onClose={() => setSamplesOpen(false)} />
+      <SampleVoiceoverModal open={voiceoversOpen} onClose={() => setVoiceoversOpen(false)} />
     </section>
   );
 }

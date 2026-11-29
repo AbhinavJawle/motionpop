@@ -2,6 +2,7 @@
 
 import { StartDraftSchema } from '@motionpop/schemas';
 import {
+  AudioLines,
   Clapperboard,
   FileText,
   Film,
@@ -18,6 +19,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { SampleVideoModal } from '@/components/intake/sample-video-modal';
+import { SampleVoiceoverModal } from '@/components/intake/sample-voiceover-modal';
 import { btn } from '@/components/paper/kit';
 import { toast } from '@/components/ui/toast';
 import { audioStore } from '@/lib/audio/audio-store';
@@ -72,6 +74,7 @@ export const CaptureBar = forwardRef<CaptureBarHandle, object>(function CaptureB
   const fileInput = useRef<HTMLInputElement>(null);
   const [text, setText] = useState('');
   const [samplesOpen, setSamplesOpen] = useState(false);
+  const [voiceoversOpen, setVoiceoversOpen] = useState(false);
   const [mode, setMode] = useState<Mode>({ kind: 'idle' });
   const [elapsed, setElapsed] = useState(0);
   const [meter, setMeter] = useState<number[]>(() => Array<number>(METER_BARS).fill(0));
@@ -383,6 +386,17 @@ export const CaptureBar = forwardRef<CaptureBarHandle, object>(function CaptureB
             </span>
             Use sample videos (4)
           </button>
+          <button
+            type="button"
+            data-testid="dashboard-sample-voiceovers"
+            onClick={() => setVoiceoversOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border-[1.5px] border-ink bg-[#ede9fe] px-2.5 py-1 text-[11px] font-semibold text-ink shadow-[2px_2px_0_#000] transition-transform hover:-translate-y-px"
+          >
+            <span className="grid size-4 place-items-center rounded border border-ink bg-[#c4b5fd] text-ink">
+              <AudioLines className="size-2.5" strokeWidth={2.3} aria-hidden />
+            </span>
+            Try voiceovers (3)
+          </button>
           {AI_QUICK_MODES.map((m) => {
             const Icon = m.icon;
             return (
@@ -407,6 +421,7 @@ export const CaptureBar = forwardRef<CaptureBarHandle, object>(function CaptureB
         </span>
       </div>
       <SampleVideoModal open={samplesOpen} onClose={() => setSamplesOpen(false)} />
+      <SampleVoiceoverModal open={voiceoversOpen} onClose={() => setVoiceoversOpen(false)} />
     </div>
   );
 });

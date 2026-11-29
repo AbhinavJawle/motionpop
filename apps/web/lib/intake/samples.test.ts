@@ -3,7 +3,13 @@ import path from 'node:path';
 import { getCommunitySkillById } from '@motionpop/ai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SINGLE_MAX_CHARS } from './single';
-import { handOffSampleVideo, SAMPLE_GRAPHIC_PROMPTS, SAMPLE_VIDEOS } from './samples';
+import {
+  handOffSampleVideo,
+  handOffSampleVoiceover,
+  SAMPLE_GRAPHIC_PROMPTS,
+  SAMPLE_VIDEOS,
+  SAMPLE_VOICEOVERS,
+} from './samples';
 
 const handOffFile = vi.hoisted(() => vi.fn());
 vi.mock('./hand-off', () => ({ handOffFile }));
@@ -51,6 +57,44 @@ describe('SAMPLE_VIDEOS', () => {
     const res = await handOffSampleVideo(SAMPLE_VIDEOS[0]!);
     expect(res.ok).toBe(false);
     expect(handOffFile).not.toHaveBeenCalled();
+  });
+});
+
+describe('SAMPLE_VOICEOVERS', () => {
+  it('bundles 3 Gemini TTS voiceovers (2 male, 1 female) with existing mp3 assets and registered skills', () => {
+    expect(SAMPLE_VOICEOVERS).toHaveLength(3);
+    expect(SAMPLE_VOICEOVERS.filter((v) => v.voiceGender === 'male')).toHaveLength(2);
+    expect(SAMPLE_VOICEOVERS.filter((v) => v.voiceGender === 'female')).toHaveLength(1);
+    const pub = path.resolve(process.cwd(), 'public');
+    for (const v of SAMPLE_VOICEOVERS) {
+      expect(existsSync(path.join(pub, v.audioUrl.replace(/^\//, '')))).toBe(true);
+      expect(v.script.length).toBeGreaterThan(80);
+      expect(getCommunitySkillById(v.recommendedSkillId)).toBeDefined();
+    }
+  });
+
+  it('handOffSampleVoiceover fetches the mp3 and passes a 16:9 audio-only motion-graphic draft', async () => {
+    const sample = SAMPLE_VOICEOVERS[1]!;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(new Response(new Uint8Array([0, 1, 2]), { status: 200 })),
+    );
+    handOffFile.mockResolvedValue({ ok: true });
+
+    const res = await handOffSampleVoiceover(sample);
+    expect(res).toEqual({ ok: true });
+    expect(handOffFile).toHaveBeenCalledTimes(1);
+    const [file, draft, extras, opts] = handOffFile.mock.calls[0]!;
+    expect(file).toBeInstanceOf(File);
+    expect(file.type).toBe('audio/mpeg');
+    expect(file.name).toBe(sample.fileName);
+    expect(draft.format).toBe('16:9');
+    expect(draft.recipeId).toBe(sample.recommendedRecipeId);
+    expect(draft.styleId).toBe(sample.recommendedStyleId);
+    expect(draft.userSkillId).toBe(sample.recommendedSkillId);
+    expect(draft.title).toBe(sample.title);
+    expect(extras).toEqual([]);
+    expect(opts).toEqual({ cleanup: false });
   });
 });
 

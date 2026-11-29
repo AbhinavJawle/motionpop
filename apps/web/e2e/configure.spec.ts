@@ -3,7 +3,7 @@ import { trackPageErrors } from './helpers';
 
 /** Takes the sample from Start to a prepared configure screen. */
 async function sampleToConfigure(page: Page): Promise<void> {
-  await page.goto('/start');
+  await page.goto('/processing/new');
   await page.getByRole('button', { name: /Try a sample/ }).click();
   await page.waitForURL('**/start/configure');
   await expect(page.getByRole('progressbar', { name: 'Preparing your take' })).toHaveAttribute(

@@ -1,16 +1,17 @@
 'use client';
 
 import { RecipeIdSchema, type Format } from '@motionpop/schemas';
-import { Film, Mic, Sparkles, Upload } from 'lucide-react';
+import { AudioLines, Film, Mic, Sparkles, Upload } from 'lucide-react';
 import { SamplePromptPicker } from '@/components/intake/sample-prompt-picker';
 import { SampleVideoModal } from '@/components/intake/sample-video-modal';
+import { SampleVoiceoverModal } from '@/components/intake/sample-voiceover-modal';
 import { btn, paper, PaperPage, poster } from '@/components/paper/kit';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { toast } from '@/components/ui/toast';
 import { cn } from '@/lib/cn';
 import { START_COPY as C } from '@/lib/dashboard/copy';
-import { CONFIGURE, handOffFile, handOffFiles, handOffSample } from '@/lib/intake/hand-off';
+import { CONFIGURE, handOffFile, handOffFiles } from '@/lib/intake/hand-off';
 import type { SampleGraphicPrompt } from '@/lib/intake/samples';
 import { handOffSingle, SINGLE_MAX_CHARS } from '@/lib/intake/single';
 import { useStartDraft } from '@/lib/intake/use-start-draft';
@@ -37,6 +38,7 @@ export function StartScreen() {
   const [draft, update] = useStartDraft();
   const [busy, setBusy] = useState(false);
   const [samplesOpen, setSamplesOpen] = useState(false);
+  const [voiceoversOpen, setVoiceoversOpen] = useState(false);
   const focusGraphic = search.get('mode') === 'graphic';
 
   // `?style=`, `?recipe=`, and `?skill=` from `/styles`, `/recipes`, or `/skills` preselect the draft (spec 11, 40, 43).
@@ -87,7 +89,7 @@ export function StartScreen() {
               )
             }
             onOpenSamples={() => setSamplesOpen(true)}
-            onSample={() => void go(() => handOffSample(draft))}
+            onOpenVoiceovers={() => setVoiceoversOpen(true)}
           />
           <ScriptCard initial={search.get('text') ?? readScriptDraft()} />
         </div>
@@ -122,6 +124,11 @@ export function StartScreen() {
         </div>
       </main>
       <SampleVideoModal open={samplesOpen} onClose={() => setSamplesOpen(false)} draft={draft} />
+      <SampleVoiceoverModal
+        open={voiceoversOpen}
+        onClose={() => setVoiceoversOpen(false)}
+        draft={draft}
+      />
     </PaperPage>
   );
 }
@@ -194,12 +201,12 @@ function UploadCard({
   busy,
   onFiles,
   onOpenSamples,
-  onSample,
+  onOpenVoiceovers,
 }: {
   busy: boolean;
   onFiles: (files: File[]) => void;
   onOpenSamples: () => void;
-  onSample: () => void;
+  onOpenVoiceovers: () => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
@@ -265,7 +272,7 @@ function UploadCard({
           }}
         />
       </div>
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5">
+      <div className="mt-4 flex flex-wrap items-center gap-2">
         <button
           type="button"
           data-testid="start-sample-videos"
@@ -278,11 +285,13 @@ function UploadCard({
         </button>
         <button
           type="button"
+          data-testid="start-sample-voiceovers"
           disabled={busy}
-          onClick={onSample}
-          className={cn(paper.link, 'text-[12px] disabled:opacity-50')}
+          onClick={onOpenVoiceovers}
+          className={btn('paper', 'sm', false, 'disabled:opacity-50')}
         >
-          {C.upload.sample}
+          <AudioLines className="size-3.5" strokeWidth={2.2} aria-hidden />
+          Try voiceovers (3)
         </button>
       </div>
     </Card>

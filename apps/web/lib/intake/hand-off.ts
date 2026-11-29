@@ -25,6 +25,7 @@ export async function handOffFile(
   file: File,
   draft: StartDraft = StartDraftSchema.parse({}),
   extraFiles: readonly File[] = [],
+  opts: { cleanup?: boolean } = {},
 ): Promise<HandOffResult> {
   const r = validateIntake(file);
   if (!r.ok) return { ok: false, message: r.message };
@@ -46,7 +47,7 @@ export async function handOffFile(
       {
         source: 'upload',
         name: file.name,
-        cleanup: true,
+        cleanup: opts.cleanup ?? true,
         ...(extraClips.length ? { extraClips } : {}),
       },
       draft,
