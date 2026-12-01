@@ -62,7 +62,7 @@ Geist, Geist Mono (OFL), Inter (OFL), Fraunces (OFL), Space Grotesk (OFL), Brico
 ## Media
 - SFX: synthesized in code. Music: only own recordings or CC0/CC-BY (source + licence listed here).
 - Stock images/video (Media panel): Openverse (CC0/CC-BY only, attribution stored), Pexels (Pexels licence), Pixabay (Pixabay Content License), Wikimedia Commons (CC0/CC-BY).
-- Marketing-page reel showcase stills (`apps/web/public/landing/reel-*.jpg`, `editor-reel.jpg`): compiled with Motionpop's reel engine over Pixabay Content License photos by `radu_floryn22` (#4494498), `danielchrisman` (#8683196), `Sdbtyyy` (#10570499), and `binmassam` (#4807268).
+- Marketing-page reel showcase stills (`apps/web/public/landing/reel-*.jpg`, `editor-reel.jpg`; replaced 2026-12-01, sources below need re-checking): compiled with Motionpop's reel engine over Pixabay Content License photos by `radu_floryn22` (#4494498), `danielchrisman` (#8683196), `Sdbtyyy` (#10570499), and `binmassam` (#4807268).
 
 ## AI services & payments
 Firebase AI Logic (Chrome Gemini Nano on-device, Gemini 4 Neon, Gemini 3.5 Flash-Lite, Gemini 3.8 Flash TTS, Gemini Nano Banana 2.1 image generation), Vertex AI (`lyria-002` instrumental music generation), optional browser-local Google AI Studio BYOK, optional user-hosted Ollama / LM Studio local LLM, and local Whisper (`transformers.js`) in a browser Web Worker. Credit pack purchases use Dodo Payments (Merchant of Record, test mode in sandbox environments).

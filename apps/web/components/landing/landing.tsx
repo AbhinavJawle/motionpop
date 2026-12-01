@@ -368,9 +368,9 @@ function Editor() {
             {/* eslint-disable-next-line @next/next/no-img-element -- static screenshot */}
             <img
               src="/landing/editor-reel.jpg"
-              alt="The Motionpop AI video editor: Pip with Gemini 4 Neon on the left, a vertical 9:16 talking-head reel with animated motion graphics in the center, and a multi-track timeline with automatic retake cuts and word-locked graphics below"
-              width={2880}
-              height={1800}
+              alt="The Motionpop AI video editor: a vertical 9:16 talking-head reel with animated motion graphics in the center, an on-device Gemini Nano chip above it, and a multi-track timeline with automatic retake cuts, word-locked graphics, words and voice below"
+              width={1905}
+              height={953}
               className="block w-full"
             />
           </div>
